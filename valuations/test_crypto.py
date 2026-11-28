@@ -1,6 +1,6 @@
 """Offline tests for valuations/crypto.py: BTC derivation vectors, signing vectors, sheet parse, source precedence.
 
-  cd ~/wealth-ledger && .venv/bin/python -m pytest valuations/test_crypto.py -q
+  cd ~/repos/wealth-ledger && .venv/bin/python -m pytest valuations/test_crypto.py -q
 """
 import hashlib
 import hmac
