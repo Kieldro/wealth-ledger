@@ -74,7 +74,8 @@ NW_KINDS = ("credit", "retirement", "checking", "savings", "investment", "hsa", 
 
 # ---------- categories ----------
 CATEGORIES = [  # key, label, type
-    ("cash", "Cash & banking", "asset"),
+    ("checking", "Checking & cash", "asset"),
+    ("savings", "Savings", "asset"),
     ("retirement", "Retirement", "asset"),
     ("taxable", "Taxable brokerage", "asset"),
     ("crypto", "Crypto", "asset"),
@@ -87,9 +88,10 @@ CATEGORIES = [  # key, label, type
 ]
 # networth.py line label -> category, then (regex on line label, category) fallbacks; both from personal.json
 # "dashboard" because the labels are the owner's own balance-sheet rows. Lines matching neither go to "other".
+# "cash" (also the one key older configs used for both) means checking or savings, decided by split_cash.
 DEFAULT_RULES = [
     (r"\b(ira|roth|401\(?k|403b|hsa|pre-tax|pension)\b", "retirement"),
-    (r"checking|savings|bank|cash|wallet", "cash"),
+    (r"checking|savings|bank|cash|wallet|stash", "cash"),
     (r"crypto|bitcoin", "crypto"),
     (r"metal|gold|silver", "metals"),
     (r"home|house|property", "realestate"),
@@ -97,7 +99,7 @@ DEFAULT_RULES = [
     (r"brokerage|individual|taxable", "taxable"),
 ]
 # a synced account with no balance-sheet row that no rule above places: by its account type (networth.py "kind")
-KIND_CATEGORY = {"checking": "cash", "savings": "cash", "retirement": "retirement", "hsa": "retirement",
+KIND_CATEGORY = {"checking": "checking", "savings": "savings", "retirement": "retirement", "hsa": "retirement",
                  "investment": "taxable"}
 CRYPTO_LINE = "Total cryptocurrency (USD)"  # networth.py line and valuations asset holding every coin
 CRYPTO_CASH_ROWS = set(personal.section("crypto").get("exchange_rows") or [])  # wallets with their own cash row
@@ -106,16 +108,22 @@ EXACT: dict[str, str] = dict(_DASH.get("exact") or {})
 RULES: list[tuple[str, str]] = [tuple(r) for r in _DASH["rules"]] if _DASH.get("rules") else DEFAULT_RULES
 
 
+def split_cash(line: dict) -> str:
+    """Checking or savings for a line placed as "cash": by its synced account type when it has one (networth.py
+    "kind"), else by its label: a savings row is savings, anything else (checking, bank, wallet, stashed bills,
+    a money app) is checking & cash."""
+    if line.get("kind") in ("checking", "savings"):
+        return line["kind"]
+    return "savings" if re.search(r"savings", line["line"], re.I) else "checking"
+
+
 def categorize(line: dict) -> str:
     name = line["line"]
     if line["type"] == "liability":
         return "mortgage" if re.search(r"mortgage", name, re.I) else "cards"
-    if name in EXACT:
-        return EXACT[name]
-    for pat, cat in RULES:
-        if re.search(pat, name, re.I):
-            return cat
-    return KIND_CATEGORY.get(line.get("kind"), "other")
+    cat = EXACT.get(name) or next((c for pat, c in RULES if re.search(pat, name, re.I)), None) \
+        or KIND_CATEGORY.get(line.get("kind"), "other")
+    return split_cash(line) if cat == "cash" else cat
 
 
 # ---------- data access ----------

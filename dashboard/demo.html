@@ -81,7 +81,8 @@ body.ownmode :is(#chg, #nwage, #nwnote, #assetsnote, #assetchg, #alloccard .shee
     <div class="fields">
       <label>Your age<input name="age" inputmode="numeric" autocomplete="off" placeholder="35"></label>
       <label>Household income a year <span class="opt">(optional)</span><input name="income" inputmode="decimal" autocomplete="off" placeholder="$"></label>
-      <label>Cash: checking and savings<input name="cash" inputmode="decimal" autocomplete="off" placeholder="$"></label>
+      <label>Checking and cash<input name="checking" inputmode="decimal" autocomplete="off" placeholder="$"></label>
+      <label>Savings<input name="savings" inputmode="decimal" autocomplete="off" placeholder="$"></label>
       <label>Retirement: 401(k), IRA, HSA<input name="retirement" inputmode="decimal" autocomplete="off" placeholder="$"></label>
       <label>Other investments<input name="investments" inputmode="decimal" autocomplete="off" placeholder="$"></label>
       <label>Home value<input name="home" inputmode="decimal" autocomplete="off" placeholder="$"></label>
@@ -112,7 +113,7 @@ body.ownmode :is(#chg, #nwage, #nwnote, #assetsnote, #assetchg, #alloccard .shee
 // this browser's localStorage (when it allows it; without it they last until the page is closed).
 (function () {
   const D = JSON.parse(document.getElementById("demodata").textContent), PEERS = D.peers;
-  const OWN_KEY = "wl.demo.own", FIELDS = ["age", "income", "cash", "retirement", "investments", "home", "mortgage", "car", "carloan", "cards", "btc", "gold"];
+  const OWN_KEY = "wl.demo.own", FIELDS = ["age", "income", "checking", "savings", "retirement", "investments", "home", "mortgage", "car", "carloan", "cards", "btc", "gold"];
   const form = $("ownform"), dlg = $("owndlg");
   let own = null, showingOwn = false;
   const num = v => { const x = parseFloat(String(v ?? "").replace(/[$,\s]/g, "")); return isFinite(x) && x >= 0 ? x : null; };
@@ -120,6 +121,7 @@ body.ownmode :is(#chg, #nwage, #nwnote, #assetsnote, #assetchg, #alloccard .shee
     if (!o || typeof o !== "object") return null;
     const out = {};
     for (const k of FIELDS) { const x = num(o[k]); if (x != null) out[k] = x; }
+    if (out.checking == null && out.savings == null && num(o.cash) != null) out.checking = num(o.cash);  // saved before the split
     if (out.age != null && !(out.age >= 15 && out.age <= 120)) delete out.age;
     return Object.keys(out).length ? out : null;
   }
@@ -194,7 +196,8 @@ body.ownmode :is(#chg, #nwage, #nwnote, #assetsnote, #assetchg, #alloccard .shee
       return {key, label, type, value, live: 0, est: 0, sheet: 0, source: "yours", lines: ls};
     };
     const btcUsd = o.btc && btc ? o.btc * btc.usd : 0, goldUsd = o.gold && gold ? o.gold * gold.usd : 0;
-    const cats = [cat("cash", "Cash & banking", "asset", [["Cash", v("cash")]]), cat("retirement", "Retirement", "asset", [["Retirement", v("retirement")]]),
+    const cats = [cat("checking", "Checking & cash", "asset", [["Checking", v("checking")]]),
+      cat("savings", "Savings", "asset", [["Savings", v("savings")]]), cat("retirement", "Retirement", "asset", [["Retirement", v("retirement")]]),
       cat("taxable", "Taxable brokerage", "asset", [["Investments", v("investments")]]),
       cat("crypto", "Crypto", "asset", [[`Bitcoin (${o.btc || 0} BTC)`, btcUsd]]), cat("metals", "Precious metals", "asset", [[`Gold (${o.gold || 0} oz)`, goldUsd]]),
       cat("realestate", "Real estate", "asset", [["Home", v("home")]]), cat("vehicles", "Vehicles", "asset", [["Car", v("car")]]),

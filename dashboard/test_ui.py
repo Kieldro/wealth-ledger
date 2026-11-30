@@ -48,7 +48,7 @@ SHEET_ONLY = {"budget", "cryptocard", "ira", "rentalcard"}  # cards a ledger wit
 CHARTS = ("donut", "liabdonut", "trend", "spend", "pace", "rentalchart", "iratrend")
 # something each card can only say once its data is in
 CARD_SAYS = {
-    "draftscard": "EXAMPLE EMPLOYER PAYROLL", "alloccard": "Cash & bank", "trendcard": "daily snapshots",
+    "draftscard": "EXAMPLE EMPLOYER PAYROLL", "alloccard": "Checking & cash", "trendcard": "daily snapshots",
     "liabcard": "Total owed", "cardscard": "Example Rewards Card", "acctscard": "Example Bank Checking",
     "holdscard": "Total Market Fund", "spendcard": "Income vs spending", "txcard": "Example Coffee Roasters",
     "budget": "Groceries", "subscard": re.compile("streamco", re.I), "cryptocard": "Cold Wallet",
@@ -465,7 +465,8 @@ def test_assets_and_liabilities_tiles_say_whats_behind_the_number(desk):
     has_totals(desk)
     cats = desk.locator("#cats tr.cat").count()
     expect(desk.locator("#assetbar span")).to_have_count(cats)
-    expect(desk.locator("#assetbar span").first).to_have_attribute("title", re.compile(r"^Cash & bank.*: \$[\d,]+ \(\d+\.\d%\)$"))
+    expect(desk.locator("#assetbar span").first).to_have_attribute("title", re.compile(r"^Checking & cash.*: \$[\d,]+ \(\d+\.\d%\)$"))
+    expect(desk.locator("#assetbar span").nth(1)).to_have_attribute("title", re.compile(r"^Savings: \$[\d,]+ "))
     expect(desk.locator("#assetsplit")).to_have_text(re.compile(r"^Liquid \$[\d.]+k · Retirement \$[\d.]+k · Illiquid \$[\d.]+k$"))
     expect(desk.locator("#assetchg")).to_have_text(re.compile(r"^30d [+−]\$[\d,]+( partial)?$"))
     nw30 = desk.locator("#chg .chip", has_text="30d")
@@ -785,7 +786,7 @@ def test_page_opened_while_the_summary_fails_shows_the_last_saved_numbers(full, 
     has_totals(page)  # from the dashboard's saved copy (/api/last)
     expect(page.locator("#hero")).to_have_attribute("data-load", "stale")
     expect(page.locator("#alloccard .loadbox.stale")).to_contain_text("Couldn't refresh this section. Showing the numbers from")
-    expect(page.locator("#cats")).to_contain_text("Cash & bank")
+    expect(page.locator("#cats")).to_contain_text("Checking & cash")
     expect(page.locator("#unrefreshed")).to_contain_text("Couldn't refresh · showing numbers from")
     expect(page.locator("#loaderrors")).to_contain_text(re.compile(r"Couldn't refresh: Net worth\. Showing the numbers from"))
     broken.fix()
@@ -1273,12 +1274,12 @@ def test_page_loads_nothing_else_from_outside_and_the_test_copy_of_chartjs_is_th
 
 # ---------- the public demo ----------
 DEMO_SAYS = {  # what each demo card can only say once the demo's own data is in
-    "draftscard": "DEMO EMPLOYER INC PAYROLL", "alloccard": "Cash & bank", "trendcard": "daily snapshots",
+    "draftscard": "DEMO EMPLOYER INC PAYROLL", "alloccard": "Checking & cash", "trendcard": "daily snapshots",
     "liabcard": "Total owed", "cardscard": "Demo Rewards Visa", "acctscard": "Demo Bank Checking",
     "holdscard": "VFFVX", "spendcard": "Income vs spending", "txcard": "Demo", "budget": "Groceries",
     "subscard": re.compile("netflix", re.I), "cryptocard": "Hardware wallet",
 }
-OWN = {"age": "29", "income": "68,000", "cash": "10000", "retirement": "20000", "investments": "5000", "home": "200000",
+OWN = {"age": "29", "income": "68,000", "checking": "6000", "savings": "4000", "retirement": "20000", "investments": "5000", "home": "200000",
        "mortgage": "150000", "car": "10000", "carloan": "4000", "cards": "1000", "btc": "", "gold": ""}
 
 
@@ -1368,17 +1369,23 @@ def test_own_numbers_round_trip_stays_in_the_browser(full, open_page):
     assert hidden_cards(page) == {c for c in DEMO_SAYS if c not in ("alloccard", "liabcard")} | {"ira", "rentalcard"}
     expect(page.locator("#cats")).to_contain_text("$200,000")
     expect(page.locator("#liabcats")).to_contain_text("$155,000")
-    assert page.evaluate("Chart.getChart('donut').data.datasets[0].data.length") == 5  # cash, retirement, brokerage, home, car
+    assert page.evaluate("Chart.getChart('donut').data.datasets[0].data.length") == 6  # checking, savings, retirement, brokerage, home, car
     expect(page.locator("#peerwho")).to_have_text("You, 29 · against ages under 35")
     expect(page.locator("#peerinc")).to_contain_text("You: $68,000 · median $94,880")
     stored = page.evaluate("JSON.parse(localStorage.getItem('wl.demo.own'))")
-    assert stored == {"age": 29, "income": 68000, "cash": 10000, "retirement": 20000, "investments": 5000, "home": 200000,
+    assert stored == {"age": 29, "income": 68000, "checking": 6000, "savings": 4000, "retirement": 20000, "investments": 5000, "home": 200000,
                       "mortgage": 150000, "car": 10000, "carloan": 4000, "cards": 1000}
     assert not [s for s in sent if s[0] != "GET" or "68000" in s[1] or "150000" in s[1] or "/demo/api" not in s[1] and "/api/markets" not in s[1]], sent
 
     page.reload()  # kept in this browser
     page.wait_for_selector(READY)
     has_totals(page, "$90,000", "$245,000", "$155,000")
+    page.evaluate("""() => { const o = JSON.parse(localStorage.getItem('wl.demo.own')); delete o.checking; delete o.savings;
+      localStorage.setItem('wl.demo.own', JSON.stringify({...o, cash: 10000})); }""")  # saved before checking/savings
+    page.reload()
+    page.wait_for_selector(READY)
+    has_totals(page, "$90,000", "$245,000", "$155,000")
+    expect(page.locator("#cats")).to_contain_text("Checking & cash")
     page.locator("#demoback").click()  # the demo again, the numbers still kept
     expect(page.locator("#nw")).to_have_text(demo_nw)
     assert len(cards(page)) == len(DEMO_SAYS) and page.evaluate("localStorage.getItem('wl.demo.own')")

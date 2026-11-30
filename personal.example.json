@@ -97,12 +97,12 @@
    "Total cryptocurrency (USD)": "crypto",
    "Total metals value": "metals",
    "Home": "realestate",
-   "Cash": "cash",
+   "Cash": "checking",
    "Mortgage": "mortgage"
   },
   "rules": [
    ["\\b(ira|roth|401\\(?k|403b|hsa|pre-tax|pension)\\b", "retirement"],
-   ["checking|savings|bank|cash|wallet", "cash"],
+   ["checking|savings|bank|cash|wallet|stash", "cash"],
    ["crypto|bitcoin", "crypto"],
    ["metal|gold|silver", "metals"],
    ["home|house|property", "realestate"],

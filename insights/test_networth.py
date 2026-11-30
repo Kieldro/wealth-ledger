@@ -187,3 +187,11 @@ def test_sheet_rows_reads_the_whole_tab_and_keeps_what_is_not_a_number(monkeypat
     got = networth.sheet_rows()
     assert seen["range"] == "balance sheet!A:B"
     assert got == {"Cash": 200.0} and got.other == {"Car": "", "Home": "n/a", "Flag": "True"}
+
+
+def test_synced_row_carries_its_accounts_type_when_they_share_one(nw):
+    """The dashboard files a synced row as checking or savings by it; a typed-in row has none."""
+    lines = {l["line"]: l for l in networth.compute(DAY)["lines"]}
+    assert lines["Checking"]["kind"] == "checking" and lines["Savings"]["kind"] == "savings"
+    assert "kind" not in lines["Cash"]  # sheet only
+    assert lines["Other Card (6666)"]["kind"] == "credit"  # no sheet row: as before

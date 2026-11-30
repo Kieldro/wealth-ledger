@@ -1627,13 +1627,55 @@ def test_markets_line_is_built_once_per_set_of_quotes(dbfile, monkeypatch):
 def test_account_with_no_matching_label_is_filed_by_its_type():
     """A ledger without a spreadsheet has no row labels: networth.py passes each account's kind instead."""
     line = lambda name, kind, typ="asset": {"line": name, "type": typ, "kind": kind}
-    assert server.categorize(line("Account 7", "savings")) == "cash"
+    assert server.categorize(line("Account 7", "savings")) == "savings"
+    assert server.categorize(line("Account 7", "checking")) == "checking"
     assert server.categorize(line("Account 7", "hsa")) == "retirement"
     assert server.categorize(line("Account 7", "investment")) == "taxable"
     assert server.categorize(line("Account 7", None)) == "other"
     assert server.categorize({"line": "Account 7", "type": "asset"}) == "other"  # sheet rows carry no kind
     assert server.categorize(line("Account 7", "credit", "liability")) == "cards"
 
+
+
+def test_cash_is_split_into_checking_then_savings(monkeypatch):
+    """Assets open with Checking & cash, then Savings. A synced line goes by its account type; a line with none
+    (a typed-in sheet row) by its label: savings is savings, anything else bank-ish is checking & cash."""
+    keys = [k for k, _, t in server.CATEGORIES if t == "asset"]
+    assert keys[:2] == ["checking", "savings"] and "cash" not in keys
+    line = lambda name, kind=None: {"line": name, "type": "asset", **({"kind": kind} if kind else {})}
+    cat = server.categorize
+    assert cat(line("Checking")) == cat(line("Bank X checking")) == "checking"
+    assert cat(line("Savings")) == cat(line("Bank X high-yield savings")) == "savings"
+    assert cat(line("Wallet")) == cat(line("Stash jar")) == cat(line("Cash")) == cat(line("US Bank")) == "checking"
+    assert cat(line("Bank X", "savings")) == "savings"  # a synced row goes by its type, whatever its label
+    assert cat(line("Bank X savings", "checking")) == "checking"
+    assert cat(line("Roth IRA", "retirement")) == "retirement"
+    # an older config's "cash" still works: split the same way; the new keys are taken as they are
+    monkeypatch.setattr(server, "EXACT", {"rainy day jar": "cash", "Bank Y": "cash", "Money app": "savings"})
+    monkeypatch.setattr(server, "RULES", [(r"acme", "cash")] + server.DEFAULT_RULES)
+    assert cat(line("rainy day jar")) == "checking" and cat(line("Bank Y", "savings")) == "savings"
+    assert cat(line("Money app", "checking")) == "savings"
+    assert cat(line("Acme Bank", "savings")) == "savings" and cat(line("Acme")) == "checking"
+    assert cat(line("Acme savings")) == "savings"
+
+
+def test_summary_lists_checking_then_savings(monkeypatch):
+    """The Assets breakdown gets both, in that order, each with its own lines."""
+    data = {"net_worth": 1300.0, "assets": 1300.0, "liabilities": 0.0, "warnings": [], "lines": [
+        {"line": "Savings", "type": "asset", "used": 800.0, "from": "live", "synced": True, "kind": "savings"},
+        {"line": "Checking", "type": "asset", "used": 300.0, "from": "live", "synced": True, "kind": "checking"},
+        {"line": "Wallet", "type": "asset", "used": 200.0, "from": "sheet", "synced": False}]}
+    monkeypatch.setattr(server, "networth", lambda refresh=False: {"data": data, "error": None, "fetched": 0})
+    for f in ("synced_series", "read_status", "connect_state", "input_ages", "debt_summary"):
+        monkeypatch.setattr(server, f, {"synced_series": lambda: [], "read_status": lambda: {"problems": []}}.get(
+            f, lambda *a, **k: None))
+    monkeypatch.setattr(server, "period_changes", lambda s: {})
+    monkeypatch.setattr(server, "side_changes", lambda s: None)
+    cats = server.api_summary({})["categories"]
+    assert [c["key"] for c in cats][:2] == ["checking", "savings"]
+    by = {c["key"]: c for c in cats}
+    assert by["checking"]["value"] == 500.0 and [l["line"] for l in by["checking"]["lines"]] == ["Checking", "Wallet"]
+    assert by["savings"]["value"] == 800.0 and [l["line"] for l in by["savings"]["lines"]] == ["Savings"]
 
 
 # ---------- app shell: installable web app (PWA) and the Android app's asset links ----------

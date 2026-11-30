@@ -110,10 +110,13 @@ def compute(today: str | None = None) -> dict:
     used_ids, lines, warnings = set(), [], []
 
     def live(patterns):
+        """(summed balance, oldest as_of, the accounts' type when they all share one) of the accounts matching."""
         hits = [a for a in accts if any(db.execute("SELECT ? LIKE ?", (a[1], p)).fetchone()[0] for p in patterns)]
         used_ids.update(a[0] for a in hits)
         dates = [seen[a[0]] for a in hits if seen[a[0]] and abs(a[2] or 0) >= 0.01]
-        return (sum(a[2] or 0.0 for a in hits), min(dates, default=None)) if hits else (None, None)
+        kinds = {a[3] for a in hits}
+        kind = kinds.pop() if len(kinds) == 1 else None
+        return (sum(a[2] or 0.0 for a in hits), min(dates, default=None), kind) if hits else (None, None, None)
 
     for label in list(ASSET_ROWS) + list(LIAB_ROWS):
         key = label.rstrip("*")
@@ -131,7 +134,7 @@ def compute(today: str | None = None) -> dict:
             continue
         is_liab = label in LIAB_ROWS
         sval = sheet.get(key)
-        lval, as_of = live(SYNCED[key]) if key in SYNCED else (None, None)
+        lval, as_of, kind = live(SYNCED[key]) if key in SYNCED else (None, None, None)
         if lval is not None and is_liab:
             lval = -lval  # liabilities are stored negative; the sheet lists them positive
         value = lval if lval is not None else (sval or 0.0)
@@ -146,8 +149,11 @@ def compute(today: str | None = None) -> dict:
         if key in SHEET_EXCLUDED:
             value, src, as_of = 0.0, "sheet, excluded by sheet's own total", None
         # "synced" = a SimpleFIN/Plaid account balance, which the daily series in the dashboard trend already has
-        lines.append({"line": key, "type": "liability" if is_liab else "asset", "sheet": sval,
-                      "live": lval, "used": value, "from": src, "synced": synced, "as_of": as_of})
+        line = {"line": key, "type": "liability" if is_liab else "asset", "sheet": sval,
+                "live": lval, "used": value, "from": src, "synced": synced, "as_of": as_of}
+        if synced and kind:
+            line["kind"] = kind  # the dashboard files a synced row by it (checking vs savings)
+        lines.append(line)
 
     for aid, name, bal, kind, snap, _ in accts:
         if aid in used_ids or kind not in EXTRA_KINDS or abs(bal or 0) < 0.01:

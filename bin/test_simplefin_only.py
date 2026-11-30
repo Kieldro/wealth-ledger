@@ -208,7 +208,8 @@ def test_dashboard_serves_a_synced_simplefin_only_ledger(tmp_path, bridge, dashb
     assert s["net_worth"] == pytest.approx(NET_WORTH) and s["liabilities"] == pytest.approx(420.10)
     assert s["sheet_net_worth"] is None and s["sheet_only_total"] == 0
     by_cat = {c["key"]: c["value"] for c in s["categories"]}
-    assert by_cat["cash"] == pytest.approx(18210.55) and by_cat["taxable"] == pytest.approx(52000)
+    assert by_cat["checking"] == pytest.approx(3210.55) and by_cat["savings"] == pytest.approx(15000)
+    assert by_cat["taxable"] == pytest.approx(52000)
     assert by_cat.get("other", 0) == 0  # every synced account lands in a named category
 
     assert len(replies["accounts"]["accounts"]) == 4

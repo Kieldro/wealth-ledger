@@ -21,7 +21,7 @@
   --text: #f0efec; --text-2: #c3c2b7; --muted: #96958e;
   --accent: #5a9bef; --btn: #2b6fc9; --btn-hover: #2563b6; --btn-text: #ffffff;
   --pos: #4cc77f; --neg: #f07068; --warn-bg: #3a2e10; --warn: #f2c35b;
-  --s1: #3987e5; --s2: #d95926; --s3: #199e70; --s4: #c98500; --s5: #d55181; --s6: #008300; --s7: #9085e9; --s8: #e66767;
+  --s1: #3987e5; --s2: #d95926; --s3: #199e70; --s4: #c98500; --s5: #d55181; --s6: #008300; --s7: #9085e9; --s8: #e66767; --s9: #2bb3c0;
   --liab: #77766f; --grid: #2a2a28;
 }
 :root[data-theme="rose"] {
@@ -29,7 +29,7 @@
   --text: #f6eef0; --text-2: #d6c3c8; --muted: #a59197;
   --accent: #ec9cb4; --btn: #e79ab1; --btn-hover: #f0adc1; --btn-text: #2a1118;
   --pos: #5fd08f; --neg: #ff7759; --warn-bg: #3a2c14; --warn: #f2c35b;
-  --s1: #ec9cb4; --s2: #d95926; --s3: #199e70; --s4: #c98500; --s5: #3987e5; --s6: #008300; --s7: #9085e9; --s8: #e66767;
+  --s1: #ec9cb4; --s2: #d95926; --s3: #199e70; --s4: #c98500; --s5: #3987e5; --s6: #008300; --s7: #9085e9; --s8: #e66767; --s9: #2bb3c0;
   --liab: #857379; --grid: #2d2226;
 }
 :root[data-theme="amethyst"] {
@@ -37,7 +37,7 @@
   --text: #f1eef9; --text-2: #c9c3db; --muted: #9a93ae;
   --accent: #b9a6f5; --btn: #b3a0f0; --btn-hover: #c5b6f7; --btn-text: #1b1433;
   --pos: #56cc8b; --neg: #f47a72; --warn-bg: #372d17; --warn: #f2c35b;
-  --s1: #b9a6f5; --s2: #d95926; --s3: #199e70; --s4: #c98500; --s5: #d55181; --s6: #008300; --s7: #3987e5; --s8: #e66767;
+  --s1: #b9a6f5; --s2: #d95926; --s3: #199e70; --s4: #c98500; --s5: #d55181; --s6: #008300; --s7: #3987e5; --s8: #e66767; --s9: #2bb3c0;
   --liab: #7c768f; --grid: #2a2637;
 }
 :root[data-theme="plum"] {
@@ -45,7 +45,7 @@
   --text: #f7ecf4; --text-2: #d9c2d3; --muted: #a98ea1;
   --accent: #e58bc2; --btn: #b83d80; --btn-hover: #a53572; --btn-text: #ffffff;
   --pos: #5fd08f; --neg: #ff7a5c; --warn-bg: #3b2c15; --warn: #f2c35b;
-  --s1: #e06fb0; --s2: #d95926; --s3: #199e70; --s4: #c98500; --s5: #3987e5; --s6: #008300; --s7: #9085e9; --s8: #e66767;
+  --s1: #e06fb0; --s2: #d95926; --s3: #199e70; --s4: #c98500; --s5: #3987e5; --s6: #008300; --s7: #9085e9; --s8: #e66767; --s9: #2bb3c0;
   --liab: #8a7283; --grid: #31202e;
 }
 :root[data-theme="sage"] {
@@ -53,7 +53,7 @@
   --text: #edf3ef; --text-2: #bfcdc5; --muted: #8b9b92;
   --accent: #93d1b3; --btn: #8fcdae; --btn-hover: #a4dcc0; --btn-text: #0e2219;
   --pos: #62d68a; --neg: #f47a6e; --warn-bg: #34301a; --warn: #f2c35b;
-  --s1: #8fcdae; --s2: #d95926; --s3: #3987e5; --s4: #c98500; --s5: #d55181; --s6: #008300; --s7: #9085e9; --s8: #e66767;
+  --s1: #8fcdae; --s2: #d95926; --s3: #3987e5; --s4: #c98500; --s5: #d55181; --s6: #008300; --s7: #9085e9; --s8: #e66767; --s9: #2bb3c0;
   --liab: #6f8077; --grid: #232e28;
 }
 * { box-sizing: border-box; }
@@ -1038,7 +1038,7 @@ async function checkSync() {
     if (st.running) followSync(st.elapsed_s, "A sync is already running · this page will update when it finishes");
   } catch (e) { console.error("sync", e); }
 }
-const CAT_COLOR = {cash: "--s1", retirement: "--s2", taxable: "--s3", crypto: "--s4", metals: "--s5", realestate: "--s6", vehicles: "--s7", other: "--s8"};
+const CAT_COLOR = {checking: "--s1", savings: "--s9", retirement: "--s2", taxable: "--s3", crypto: "--s4", metals: "--s5", realestate: "--s6", vehicles: "--s7", other: "--s8"};
 const charts = {};
 const KIND_LABEL = {hsa: "HSA", loan: "Loans", credit: "Credit cards", checking: "Checking", savings: "Savings", investment: "Taxable investment",
   retirement: "Retirement", crypto: "Crypto exchange", custodial: "Custodial", unclassified: "Unclassified"};
@@ -1392,7 +1392,7 @@ function chgChip(lbl, v, c, good) {
   const left = c.excluded ? ` · leaves out ${c.excluded} account${c.excluded > 1 ? "s" : ""} linked since then (${f0(c.excluded_total)} today); money moved into them from older accounts shows as a drop` : "";
   return `<span class="chip" title="vs ${esc(c.vs)}${esc(left)}">${lbl} <b class="${cls}">${signed(v)}</b>${c.excluded ? ' <span class="note">partial</span>' : ""}</span>`;
 }
-const LIQUID = {cash: "liquid", taxable: "liquid", crypto: "liquid", retirement: "retirement"};
+const LIQUID = {checking: "liquid", savings: "liquid", taxable: "liquid", crypto: "liquid", retirement: "retirement"};
 function renderTiles(s, assetCats) {
   const pos = assetCats.filter(c => c.value > 0), tot = pos.reduce((a, c) => a + c.value, 0);
   $("assetbar").innerHTML = tot > 0 ? pos.map(c => `<span style="flex:${c.value / tot};background:var(${CAT_COLOR[c.key]})" title="${esc(c.label)}: ${esc(f0(c.value))} (${(100 * c.value / tot).toFixed(1)}%)"></span>`).join("") : "";
