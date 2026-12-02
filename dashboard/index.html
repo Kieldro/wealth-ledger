@@ -173,6 +173,8 @@ tr.short td { background: color-mix(in srgb, var(--neg) 9%, transparent); }
 #drafts td.name .note { display: block; overflow: hidden; text-overflow: ellipsis; }
 #drafts td.when { white-space: nowrap; color: var(--text-2); }
 #draftsum .chip { white-space: normal; }
+#drafts tr.group td { text-transform: none; }
+#drafts tr.group .note { display: block; font-weight: 400; }
 
 .grid { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 12px; }
 .card { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 16px 18px; min-width: 0; }
@@ -2122,23 +2124,30 @@ function renderDrafts(d) {
     d.warnings.map(esc).join("<br>");
   if (data.cards) renderCards(data.cards);  // adds each card's next autopay
   const worst = risky.slice().sort((x, y) => x.low - y.low)[0];
-  const rows = d.accounts.flatMap(a => { let hit = false; return a.events.map(e => {
-    const first = !hit && e.balance_after < 0; hit ||= first;
-    return {...e, acct: stripNum(a.account), first}; }); }).sort((x, y) => x.date.localeCompare(y.date));
-  kf("draftscard", worst ? `<b class="down">low ${f0(worst.low)} on ${md(worst.low_date)}</b>` : `${rows.length} in ${d.horizon_days} days`);
+  // one section per account: "Balance after" is that account's own running balance, so accounts never interleave
+  const groups = d.accounts.filter(a => a.events.length).map(a => ({a, evs: a.events.slice().sort((x, y) => x.date.localeCompare(y.date))}));
+  for (const g of groups) g.first = g.evs.findIndex(e => e.balance_after < 0);
+  const total = groups.reduce((n, g) => n + g.evs.length, 0);
+  kf("draftscard", worst ? `<b class="down">low ${f0(worst.low)} on ${md(worst.low_date)}</b>` : `${total} in ${d.horizon_days} days`);
   // each account's answer first: what it has now and how low it gets
   $("draftsum").innerHTML = d.accounts.filter(a => a.low_date).map(a => `<span class="chip">${esc(stripNum(a.account))} <b>${f0(a.balance)}</b> now · low <b class="${a.low < 0 ? "down" : ""}">${f0(a.low)}</b>${a.low_date ? " on " + md(a.low_date) : ""}</span>`).join("");
   $("draftsub").textContent = `Next ${d.horizon_days} days, projected from history: bills at their largest recent amount, card autopays from the statement estimate, pay only when it is regular. Amounts are rounded to the dollar.`;
-  if (!rows.length) { $("drafts").innerHTML = '<tr><td class="note">Nothing recurring found.</td></tr>'; $("moredrafts").hidden = true; return; }
+  if (!total) { $("drafts").innerHTML = '<tr><td class="note">Nothing recurring found.</td></tr>'; $("moredrafts").hidden = true; return; }
   const wd = iso => new Date(iso + "T12:00").toLocaleDateString("en-US", {weekday: "short"});
   let h = `<thead><tr><th>Date</th><th>Item</th><th class="r">Amount</th><th class="r">Balance after</th></tr></thead><tbody>`;
-  for (const r of rows.slice(0, draftLimit)) h += `<tr class="${r.first ? "short" : ""}"><td class="when">${wd(r.date)} ${md(r.date)}</td>
-    <td class="name" title="${esc(r.label)}">${esc(stripNum(r.label))}<span class="note">${esc(r.acct)}${r.estimate ? " · est." + (r.note ? " · " + esc(r.note) : "") : ""}</span></td>
-    <td class="r ${r.amount > 0 ? "amt-pos" : ""}" title="${esc(f2(r.amount))}">${r.amount > 0 ? "+" : ""}${f0(r.amount)}</td><td class="r ${r.balance_after < 0 ? "neg" : ""}" title="${esc(f2(r.balance_after))}">${f0(r.balance_after)}</td></tr>`;
+  // the row limit is shared out between accounts, but each always shows down to its first negative balance
+  const all = draftLimit >= 999, fold = g => Math.max(Math.ceil(DRAFT_ROWS / groups.length), g.first + 1);
+  for (const g of groups) { const {a, evs, first} = g;
+    h += `<tr class="group"><td colspan="3">${esc(stripNum(a.account))}${a.low_date ? `<span class="note">low <b class="${a.low < 0 ? "down" : ""}">${f0(a.low)}</b> on ${md(a.low_date)}</span>` : ""}</td>
+      <td class="r" title="${esc(f2(a.balance))}">${f0(a.balance)}<span class="note">now</span></td></tr>`;
+    evs.slice(0, all ? evs.length : fold(g)).forEach((r, i) => h += `<tr class="${i === first ? "short" : ""}"><td class="when">${wd(r.date)} ${md(r.date)}</td>
+    <td class="name" title="${esc(r.label)}">${esc(stripNum(r.label))}${r.estimate ? `<span class="note">est.${r.note ? " · " + esc(r.note) : ""}</span>` : ""}</td>
+    <td class="r ${r.amount > 0 ? "amt-pos" : ""}" title="${esc(f2(r.amount))}">${r.amount > 0 ? "+" : ""}${f0(r.amount)}</td><td class="r ${r.balance_after < 0 ? "neg" : ""}" title="${esc(f2(r.balance_after))}">${f0(r.balance_after)}</td></tr>`);
+  }
   $("drafts").innerHTML = h + "</tbody>";
-  $("moredrafts").hidden = rows.length <= DRAFT_ROWS;
-  $("moredrafts").textContent = draftLimit < rows.length ? `Show all ${rows.length}` : `Show next ${DRAFT_ROWS}`;
-  $("moredrafts").onclick = () => { draftLimit = draftLimit < rows.length ? 999 : DRAFT_ROWS; renderDrafts(d); };
+  $("moredrafts").hidden = groups.every(g => g.evs.length <= fold(g));
+  $("moredrafts").textContent = all ? "Show fewer" : `Show all ${total}`;
+  $("moredrafts").onclick = () => { draftLimit = all ? DRAFT_ROWS : 999; renderDrafts(d); };
 }
 
 const SUB_GROUP = {subscription: "Subscriptions", bill: "Bills & utilities", person: "To people"};

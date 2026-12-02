@@ -574,6 +574,44 @@ def test_account_row_shows_its_transactions(desk):
     expect(desk.locator("#recent")).to_contain_text("Example Coffee Roasters")
 
 
+
+def test_drafts_are_grouped_by_account(full, open_page):
+    """Each account gets its own section, so one account's running balance never reads as following another's; the
+    row limit is shared between them but never hides an account's first negative balance."""
+    def acct(name, balance, amounts):
+        evs, bal = [], balance
+        for n, amt in enumerate(amounts):
+            bal += amt
+            evs.append({"date": f"2030-01-{n + 1:02d}", "label": f"{name.upper()} ITEM {n}", "amount": amt,
+                        "balance_after": bal, "estimate": n == 0, "note": "example note" if n == 0 else None})
+        low = min(e["balance_after"] for e in evs)
+        return {"account": name, "balance": balance, "low": low, "low_date": next(e["date"] for e in evs if e["balance_after"] == low),
+                "first_short": next((e["date"] for e in evs if e["balance_after"] < 0), None), "events": evs}
+    fake = {"horizon_days": 30, "buffer": 100, "warnings": ["", ""],
+            "accounts": [acct("Example Checking", 600.0, [-100.0] * 8), acct("Example Spending", 9000.0, [-50.0] * 6)]}
+    page = open_page(full, go=False)
+    page.route(requests_for("/api/drafts"), lambda route: route.fulfill(json=fake))
+    load(page)
+    heads = page.locator("#drafts tr.group")
+    expect(heads).to_have_count(2)
+    expect(heads.nth(0)).to_contain_text("Example Checking")
+    expect(heads.nth(0)).to_contain_text("-$200")  # its low
+    expect(heads.nth(1)).to_contain_text("Example Spending")
+    rows = [t.replace("\n", " ").replace("\t", " ") for t in page.locator("#drafts tbody tr").all_inner_texts()]
+    # both accounts draft on the same days, yet the checking rows stay together, down to its first negative balance
+    # (item 6, past its share of the limit), then the spending section starts
+    assert [re.search(r"EXAMPLE \w+|now", r)[0] for r in rows] == \
+        ["now"] + ["EXAMPLE CHECKING"] * 7 + ["now"] + ["EXAMPLE SPENDING"] * 5, rows
+    assert "est. · example note" in rows[1] and "Example Checking" not in rows[1]
+    expect(page.locator("#drafts tr.short")).to_have_count(1)
+    expect(page.locator("#drafts tr.short")).to_contain_text("EXAMPLE CHECKING ITEM 6")
+    expect(page.locator("#moredrafts")).to_have_text("Show all 14")
+    page.locator("#moredrafts").click()
+    expect(page.locator("#drafts tbody tr:not(.group)")).to_have_count(14)
+    page.locator("#moredrafts").click()
+    expect(page.locator("#drafts tbody tr:not(.group)")).to_have_count(12)
+
+
 # ---------- loading ----------
 def test_slow_card_shows_loading_until_its_data_lands(full, open_page):
     page = open_page(full, go=False)
