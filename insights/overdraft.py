@@ -19,6 +19,10 @@ already paid by hand, and resume. Frequent deposits with no monthly rhythm (many
 never projected; they're listed per account as `uncounted_income` and named in the warning.
 A transfer that has left another of the owner's accounts but hasn't reached the checking account it names (by its
 last four digits) is counted as arriving today, flagged "in transit", for TRANSIT_DAYS; after that it is dropped.
+Likewise a card payment the card already shows but whose debit hasn't posted on the checking account that funds the
+card (the bank feed carries no pending rows) is counted as due today, flagged "pending at bank", for
+PAYMENT_PENDING_DAYS. Pending rows on checking itself are not added: whether a feed's balance already includes them
+differs by bank.
 
   python -m insights.overdraft            forecast for every checking account
   python -m insights.overdraft --status   warning lines only (wealth-ledger-sync puts them in the status file)
@@ -49,7 +53,8 @@ BUFFER = 250.0      # warn when the projected low point drops under this
 GRACE = 3           # a draft expected up to this many days ago that hasn't posted yet is treated as due today
 STATEMENT_LAG = 21  # days from statement close to autopay when a card's own history can't tell (US minimum)
 MIN_GAP, MAX_GAP = 21, 38  # spacing that counts as "monthly": 4-week card cycles up to weekend/holiday shifts
-LOOKBACK = 120      # days of history to learn the series from
+LOOKBACK = 180      # days of history to learn the series from: three occurrences with one skipped period, plus the
+                    # missed cycle a bill may still have before it's dropped (3 + 2 periods + GRACE, about 172 days)
 MIN_AMT = 5.0
 MAX_RATIO = 1.33    # checking-side series: consecutive amounts within this factor (keeps bonus pay out of payroll)
 SWEEPS = ("%CORE ACCOUNT%", "REINVESTMENT%")  # brokerage cash sweeps: internal, already inside the balance
@@ -60,11 +65,13 @@ SAME_PAY = 0.01     # a payer's last two deposits "agree" within this fraction
 SPEND_DAYS = 60     # a card's recent charge rate is taken over this many days
 TRANSIT_DAYS = 5    # a transfer sent between own accounts is expected to land within this many days
 TRANSIT_NOTE = "in transit"
+PAYMENT_PENDING_DAYS = 7  # a card payment's debit is expected on the funding account within this many days
+PENDING_NOTE = "pending at bank"
 UNCOUNTED_DAYS, UNCOUNTED_MIN = 60, 3  # unprojected income worth naming: this many deposits from one payer in the window
 
 
 def series_key(desc: str) -> str:
-    d = re.sub(r"AUTHID:\S*", " ", (desc or "").upper())
+    d = re.sub(r"AUTHID:\S*|\bAS OF \d{4}-\d\d-\d\d\b", " ", (desc or "").upper())  # "as of": a late-posted debit
     d = re.sub(r"\d+", "#", d)
     return " ".join(re.sub(r"[^A-Z# ]+", " ", d).split())
 
@@ -118,10 +125,11 @@ def chains(occ: list[tuple[date, float]], max_ratio: float | None = None, min_le
 
 def upcoming(chain, today: date, end: date, income: bool, missed: int = 0) -> list[date]:
     """Expected dates in [today, end]. A draft that is a few days late counts as due today. `missed` is how many
-    whole cycles may pass without the draft before the series counts as stopped."""
+    whole cycles may pass without the draft before the series counts as stopped: each missed one counts at the
+    series' own interval, and only the cycle still awaited gets the usual lenience (MAX_GAP + GRACE)."""
     interval = max(MIN_GAP, round(statistics.median(_gaps(chain))))
     last = chain[-1][0]
-    if (today - last).days > (1 + missed) * max(interval, MAX_GAP) + GRACE:
+    if (today - last).days > missed * interval + max(interval, MAX_GAP) + GRACE:
         return []  # stopped, or skipped a whole cycle (e.g. rent paid by cashier's check instead of the auto-debit)
     nxt = last + timedelta(interval)
     if income and nxt < today - timedelta(GRACE):
@@ -172,6 +180,34 @@ def in_transit(con, accounts: dict, today: date) -> list[tuple[str, dict]]:
             continue
         out.append((dest, {"date": today.isoformat(), "label": f"Transfer from {r['account_name']}",
                            "amount": round(-r["amt"], 2), "estimate": True, "note": TRANSIT_NOTE}))
+    return out
+
+
+def pending_card_payments(con, accounts: dict, today: date) -> list[tuple[str, dict]]:
+    """(checking account_id, event) for each payment a card shows in the last PAYMENT_PENDING_DAYS whose debit hasn't
+    posted on any own checking or savings account yet (same amount, from a few days before the payment on). It is
+    charged to the card's funding account. A payment the card later reversed (bounced) is skipped."""
+    out, used = [], set()
+    names = {r["account_id"]: r["account_name"] for r in _rows(con, "SELECT account_id, account_name FROM v_accounts")}
+    for r in _rows(con, """SELECT account_id, account_name, date, amt FROM v_ledger
+                           WHERE kind='credit' AND class='card_payment' AND amt>0 AND pending=0 AND date>=? AND date<=?
+                           ORDER BY date, txn_id""",
+                   ((today - timedelta(PAYMENT_PENDING_DAYS)).isoformat(), today.isoformat())):
+        if con.execute("SELECT 1 FROM v_ledger WHERE account_id=? AND class='card_payment' AND pending=0 "
+                       "AND ABS(amt + ?) < 0.005 AND date>=?", (r["account_id"], r["amt"], r["date"])).fetchone():
+            continue  # returned
+        paid = date.fromisoformat(r["date"])
+        got = [t["txn_id"] for t in _rows(
+            con, "SELECT txn_id FROM v_ledger WHERE kind IN ('checking','savings') AND pending=0 "
+                 "AND ABS(amt + ?) < 0.005 AND date>=? ORDER BY date, txn_id", (r["amt"], (paid - timedelta(3)).isoformat()))
+               if t["txn_id"] not in used]
+        if got:
+            used.add(got[0])  # debited: already inside the balance
+            continue
+        fund = _funding_account(con, r["account_id"])
+        if fund in accounts:
+            out.append((fund, {"date": today.isoformat(), "label": f"{names.get(r['account_id']) or r['account_name']} autopay",
+                               "amount": -round(r["amt"], 2), "estimate": False, "note": PENDING_NOTE}))
     return out
 
 
@@ -309,7 +345,7 @@ def forecast(con: sqlite3.Connection, today: date | None = None, horizon: int = 
             accounts[acct]["uncounted"].append({"label": name, "count": len(late), "days": UNCOUNTED_DAYS,
                                                 "monthly": round(sum(late) * 30 / UNCOUNTED_DAYS, 2)})
 
-    for acct, ev in in_transit(con, accounts, today):
+    for acct, ev in in_transit(con, accounts, today) + pending_card_payments(con, accounts, today):
         accounts[acct]["events"].append(ev)
 
     # card autopays, sized from the card's own statement estimate

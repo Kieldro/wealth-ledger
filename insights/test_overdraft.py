@@ -336,3 +336,55 @@ def test_transfer_sent_from_another_account_counts_until_it_lands_or_goes_stale(
     # landed: it is inside the balance already
     led.txn(CHK, TODAY, 3000, "TRANSFER RECEIVED")
     assert [e["label"] for e in led.forecast()[CHK]["events"]] == ["LANDLORD RENT"]
+
+
+def test_rent_due_today_after_a_skipped_month_stays_once_its_oldest_payment_is_four_months_back(led):
+    """Monthly rent around the 3rd, none in October. On 12/3 the August payment is four months back; the series
+    (Aug, Sep, Nov) must still be learned, so December's rent is due today. The bank's "as of <date>" wording on a
+    late-posted debit is the same bill."""
+    led.account(CHK, "Checking", "checking", 5000)
+    for d, amt, desc in ((date(2026, 6, 3), -1500, "DIRECT DEBIT LANDLORD RENT (Cash)"),
+                         (date(2026, 7, 6), -1500, "DIRECT DEBIT LANDLORD RENT as of 2026-07-03 (Cash)"),
+                         (date(2026, 8, 4), -1560, "DIRECT DEBIT LANDLORD RENT (Cash)"),
+                         (date(2026, 9, 3), -1520, "DIRECT DEBIT LANDLORD RENT (Cash)"),
+                         (date(2026, 11, 3), -1530, "DIRECT DEBIT LANDLORD RENT (Cash)")):
+        led.txn(CHK, d, amt, desc)
+    today = date(2026, 12, 3)
+    rent = [(e["date"], e["amount"]) for e in led.forecast(today)[CHK]["events"]]
+    assert rent == [("2026-12-03", -1560), ("2027-01-02", -1560)]
+    assert overdraft.series_key("DIRECT DEBIT X RENT as of 2026-07-03 (Cash)") == overdraft.series_key(
+        "DIRECT DEBIT X RENT (Cash)")
+    # with a known last day before the next cycle, only today's draft is left
+    fc = overdraft.forecast(led.db, today=today, ends={"%LANDLORD%": "2026-12-21"})
+    assert [(e["date"], e["amount"]) for e in fc[0]["events"]] == [("2026-12-03", -1560)]
+
+
+def test_card_payment_posted_on_the_card_counts_on_checking_until_the_debit_posts(led):
+    """The card shows its autopay two days ago; the checking feed hasn't posted the debit. It is due today, flagged,
+    until the debit posts or PAYMENT_PENDING_DAYS pass."""
+    hist = [(date(2026, 7, 1), -100, "STORE"), (date(2026, 7, 27), 100, AUTOPAY), (date(2026, 8, 2), -200, "STORE"),
+            (date(2026, 8, 27), 200, AUTOPAY), (date(2026, 9, 2), -300, "STORE"), (date(2026, 9, 27), 300, AUTOPAY),
+            (date(2026, 10, 2), -400, "STORE")]
+    led.card(-400, hist)
+    paid = TODAY - timedelta(days=2)
+    led.txn(CARD, paid, 400, AUTOPAY)  # card side only
+    led.db.execute("UPDATE balances SET balance='0' WHERE account_id=?", (CARD,))
+    ev = led.forecast()[CHK]["events"]
+    assert ev[0] == {"date": TODAY.isoformat(), "label": "Visa (2222) autopay", "amount": -400.0, "estimate": False,
+                     "note": "pending at bank", "balance_after": 8600.0}
+    assert sum(1 for e in ev if e.get("note") == "pending at bank") == 1
+    # still not posted after PAYMENT_PENDING_DAYS: no longer counted
+    later = TODAY + timedelta(days=overdraft.PAYMENT_PENDING_DAYS - 1)
+    assert not any(e.get("note") for e in led.forecast(later)[CHK]["events"])
+    # posted: already in the balance
+    led.txn(CHK, TODAY, -400, "DIRECT DEBIT VISA EPAYMENT")
+    assert not any(e.get("note") for e in led.forecast()[CHK]["events"])
+
+
+def test_returned_card_payment_is_not_pending_at_the_bank(led):
+    led.card(-400, [(date(2026, 8, 2), -200, "STORE"), (date(2026, 8, 27), 200, AUTOPAY),
+                    (date(2026, 9, 2), -300, "STORE"), (date(2026, 9, 27), 300, AUTOPAY), (date(2026, 10, 2), -400, "STORE")])
+    led.txn(CARD, TODAY - timedelta(days=3), 400, AUTOPAY)
+    led.txn(CARD, TODAY - timedelta(days=1), -400, "Returned Payment")
+    led.db.execute("INSERT INTO txn_rules VALUES (11, 'Returned Payment', 'credit', NULL, 'card_payment', NULL)")
+    assert not any(e.get("note") for e in led.forecast()[CHK]["events"])

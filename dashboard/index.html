@@ -2141,7 +2141,7 @@ function renderDrafts(d) {
     h += `<tr class="group"><td colspan="3">${esc(stripNum(a.account))}${a.low_date ? `<span class="note">low <b class="${a.low < 0 ? "down" : ""}">${f0(a.low)}</b> on ${md(a.low_date)}</span>` : ""}</td>
       <td class="r" title="${esc(f2(a.balance))}">${f0(a.balance)}<span class="note">now</span></td></tr>`;
     evs.slice(0, all ? evs.length : fold(g)).forEach((r, i) => h += `<tr class="${i === first ? "short" : ""}"><td class="when">${wd(r.date)} ${md(r.date)}</td>
-    <td class="name" title="${esc(r.label)}">${esc(stripNum(r.label))}${r.estimate ? `<span class="note">est.${r.note ? " · " + esc(r.note) : ""}</span>` : ""}</td>
+    <td class="name" title="${esc(r.label)}">${esc(stripNum(r.label))}${r.estimate || r.note ? `<span class="note">${[r.estimate && "est.", r.note && esc(r.note)].filter(Boolean).join(" · ")}</span>` : ""}</td>
     <td class="r ${r.amount > 0 ? "amt-pos" : ""}" title="${esc(f2(r.amount))}">${r.amount > 0 ? "+" : ""}${f0(r.amount)}</td><td class="r ${r.balance_after < 0 ? "neg" : ""}" title="${esc(f2(r.balance_after))}">${f0(r.balance_after)}</td></tr>`);
   }
   $("drafts").innerHTML = h + "</tbody>";
