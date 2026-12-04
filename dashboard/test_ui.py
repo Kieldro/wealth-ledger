@@ -804,6 +804,18 @@ def test_account_row_shows_its_transactions(desk):
 
 
 
+def test_accounts_list_debts_last(desk):
+    heads = desk.locator("#accts tr.group td:first-child")
+    groups = lambda: [re.sub(r"\s+(not counted|in Crypto total)$", "", t.strip()) for t in heads.all_text_contents()]
+    expect(heads.last).to_have_text("Loans")
+    assert groups() == ["Checking", "Savings", "Taxable investment", "Retirement", "Credit cards", "Loans"]
+    # a kind the page has no place for still goes with the assets, above the debts
+    desk.evaluate("""() => renderAccounts({...data.accounts, accounts: [...data.accounts.accounts,
+        {...data.accounts.accounts[0], account_id: "new", account_name: "New Kind Account", kind: "newkind"}]})""")
+    expect(heads).to_have_count(7)
+    assert groups() == ["Checking", "Savings", "Taxable investment", "Retirement", "newkind", "Credit cards", "Loans"]
+
+
 def test_drafts_are_grouped_by_account(full, open_page):
     """Each account gets its own section, so one account's running balance never reads as following another's; the
     row limit is shared between them but never hides an account's first negative balance."""

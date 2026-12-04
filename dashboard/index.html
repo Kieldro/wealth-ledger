@@ -2084,8 +2084,10 @@ function renderAccounts(a) {
   $("acctsum").innerHTML = acctSummary(a.accounts, start);
   const groups = {};
   for (const r of a.accounts) (groups[r.kind] ||= []).push(r);
-  const order = ["checking", "savings", "credit", "loan", "investment", "retirement", "hsa", "crypto", "custodial", "unclassified"];
-  const kinds = Object.keys(groups).sort((x, y) => (order.indexOf(x) + 99) % 99 - (order.indexOf(y) + 99) % 99);
+  // what's owned first, what's owed last; a kind not listed goes with the assets, just above the debts
+  const order = ["checking", "savings", "investment", "retirement", "hsa", "crypto", "custodial", "unclassified", "credit", "loan"];
+  const rank = k => order.includes(k) ? order.indexOf(k) : order.indexOf("credit") - 0.5;
+  const kinds = Object.keys(groups).sort((x, y) => rank(x) - rank(y));
   let h = `<thead><tr><th>Account</th><th class="hide-sm">Institution</th><th class="spark" title="Balance over the selected period">Trend</th><th class="r" title="Latest balance, and under it the change over the last ${label}">Balance</th><th class="r hide-sm" title="Hover a date for the feed it came from">As of</th></tr></thead><tbody>`;
   let hidden = 0;
   for (const k of kinds) {
