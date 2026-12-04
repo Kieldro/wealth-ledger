@@ -543,6 +543,58 @@ def test_exposure_on_a_phone(phone):
     fits_the_screen(phone)
 
 
+def pointer_labels(page, cid: str) -> dict:
+    """The donut's pointer labels as drawn (chart.$labels, CSS pixels), the canvas size and each slice's share."""
+    return page.evaluate("""id => { const c = Chart.getChart(id), d = c.data.datasets[0].data, t = d.reduce((a, v) => a + v, 0);
+        return {labels: c.$labels || [], w: c.width, h: c.height, aria: c.canvas.getAttribute('aria-label'),
+            shares: Object.fromEntries(c.data.labels.map((l, i) => [l, d[i] / t]))}; }""", cid)
+
+
+def labels_read_well(page, cid: str):
+    """Every slice of 2.5% or more has its "Name N%" label, inside the canvas, no two overlapping; the slivers don't."""
+    page.wait_for_function("id => Chart.getChart(id)?.$labels?.length", arg=cid)
+    p = pointer_labels(page, cid)
+    big = {l for l, s in p["shares"].items() if s >= 0.025}
+    assert {b["label"] for b in p["labels"]} == big, (p["labels"], p["shares"])
+    for b in p["labels"]:
+        assert re.fullmatch(re.escape(b["label"]) + r" \d+(\.\d)?%", b["text"]), b  # never cut short in the fixture
+        assert b["x"] >= 0 and b["y"] >= 0 and b["x"] + b["w"] <= p["w"] and b["y"] + b["h"] <= p["h"], (b, p["w"], p["h"])
+    for i, a in enumerate(p["labels"]):
+        for b in p["labels"][i + 1:]:
+            apart = a["x"] + a["w"] <= b["x"] or b["x"] + b["w"] <= a["x"] or a["y"] + a["h"] <= b["y"] or b["y"] + b["h"] <= a["y"]
+            assert apart, (a, b)
+    assert all(b["text"] in p["aria"] for b in p["labels"]), p["aria"]  # a screen reader hears them too
+    return p
+
+
+@pytest.mark.parametrize("on_phone", [False, True], ids=["desktop", "phone"])
+def test_donuts_point_to_their_slices(full, open_page, on_phone):
+    """Assets and Exposure: each big slice points to its name and share beside the ring, apart from the others and
+    inside the card; a theme switch and a narrower window redraw them, and hovering a slice still shows its tooltip."""
+    page = open_page(full, phone=on_phone)
+    all_loaded(page)
+    for card, cid in (("alloccard", "donut"), ("expcard", "expdonut")):
+        if on_phone:
+            page.locator(f"#{card} > .sechd").click()
+        page.locator(f"#{cid}").scroll_into_view_if_needed()
+        p = labels_read_well(page, cid)
+        assert {b["label"] for b in p["labels"]} >= {"Real estate"}
+    assert pointer_labels(page, "liabdonut")["labels"] == []  # the liabilities donut keeps its table for names
+    page.locator("#themepick summary").click()
+    page.locator('#themes button[data-t="sage"]').click()
+    labels_read_well(page, "expdonut")
+    if not on_phone:
+        page.set_viewport_size({"width": 1100, "height": 900})
+        page.wait_for_function("w => Chart.getChart('donut').width !== w", arg=p["w"])
+        labels_read_well(page, "donut")
+    page.locator("#donut").scroll_into_view_if_needed()
+    box = page.locator("#donut").bounding_box()
+    ring = page.evaluate("() => { const a = Chart.getChart('donut').getDatasetMeta(0).data[0]; return [a.x, a.y - (a.innerRadius + a.outerRadius) / 2]; }")
+    page.mouse.move(box["x"] + ring[0], box["y"] + ring[1])  # the top of the ring
+    page.wait_for_function("() => Chart.getChart('donut').tooltip.opacity === 1")
+    fits_the_screen(page)
+
+
 def test_desktop_fits_and_controls_are_reachable(desk):
     fits_the_screen(desk)
     reachable(desk, "#syncnow", "#refresh", "#privbtn", "#themepick summary", "form.logout.hide-sm button", "#reorderbtn",
