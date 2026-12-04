@@ -56,6 +56,7 @@ from insights import prices as price_hist  # noqa: E402
 from insights import holding_prices  # noqa: E402
 from insights import live_markets  # noqa: E402
 from insights import mortgage  # noqa: E402
+from insights import exposure as exposure_mod  # noqa: E402
 from valuations.crypto import norm_coin  # noqa: E402
 sys.path.insert(0, HERE)
 import demo  # noqa: E402
@@ -106,6 +107,11 @@ CRYPTO_CASH_ROWS = set(personal.section("crypto").get("exchange_rows") or [])  #
 READ_QTY = {"onchain", "exchange-api", "simplefin"}  # amounts read from a chain or exchange (mirrors networth.py)
 EXACT: dict[str, str] = dict(_DASH.get("exact") or {})
 RULES: list[tuple[str, str]] = [tuple(r) for r in _DASH["rules"]] if _DASH.get("rules") else DEFAULT_RULES
+# Exposure card (insights/exposure.py): ticker or line label -> asset class, and typed-in lines to look through to the
+# positions of the accounts named (account_name LIKE patterns, e.g. a 401(k) whose holdings are entered by hand)
+EXPOSURE_OVER = exposure_mod.overrides(_DASH.get("exposure"))
+EXPOSURE_LINES: dict[str, list[str]] = {k: list(v) for k, v in (_DASH.get("exposure_lines") or {}).items()
+                                        if not k.startswith("_") and isinstance(v, list)}
 
 
 def split_cash(line: dict) -> str:
@@ -419,6 +425,11 @@ def api_summary(params) -> dict:
             c[k] = round(c[k], 2)
     sheet_const = round(sum((l["used"] if l["type"] == "asset" else -l["used"])
                             for l in data["lines"] if not in_synced_series(l)), 2)
+    try:
+        res["exposure"] = exposure(data["lines"])
+    except Exception as e:  # noqa: BLE001  the card says it's unavailable; the totals still show
+        log(f"exposure: {e!r}")
+        res["exposure"] = None
     series = synced_series()
     changes = period_changes(series)
     res.update(net_worth=data["net_worth"], assets=data["assets"], liabilities=data["liabilities"],
@@ -426,6 +437,51 @@ def api_summary(params) -> dict:
                changes=changes, categories=list(cats.values()), input_ages=input_ages(data["lines"]),
                side_changes=side_changes(series), debt=debt_summary(data))
     return res
+
+
+def exposure(lines: list[dict]) -> dict:
+    """The asset lines by asset class, looked through to the holdings of the accounts behind them (insights/exposure.py).
+    Adds up to the same total as the Assets card."""
+    accounts = {r["account_id"]: {"name": r["account_name"], "balance": r["balance"], "kind": r["kind"]}
+                for r in q("SELECT account_id, account_name, balance, kind FROM v_accounts")}
+    rows = q("""SELECT h.account_id, h.account_name, h.symbol, h.description, h.value, h.shares, COALESCE(k.kind, '') kind
+                FROM v_holdings_latest h LEFT JOIN account_kind k USING (account_id)""")
+    coin_px = None
+    for r in rows:  # an exchange's coins come without a value: the daily run's price (as api_holdings does)
+        if r["kind"] == "crypto" and not r["value"] and norm_coin(r["symbol"] or "") != "USD":
+            coin_px = daily_coin_prices() if coin_px is None else coin_px
+            try:
+                px = coin_px.get(norm_coin(r["symbol"] or ""))
+                r["value"] = float(r["shares"]) * px if px else r["value"]
+            except (TypeError, ValueError):
+                pass
+    holdings: dict[str, list[dict]] = {}
+    for r in rows:
+        holdings.setdefault(r["account_id"], []).append(r)
+    con = db()
+    try:
+        like = lambda name, pats: any(con.execute("SELECT ? LIKE ?", (name or "", p)).fetchone()[0] for p in pats)
+        line_holdings = {label: [r for r in rows if like(r["account_name"], pats)] for label, pats in EXPOSURE_LINES.items()}
+    finally:
+        con.close()
+    try:
+        vals = {r["asset"]: r for r in q("SELECT asset, snapshot_date, detail FROM v_valuations_latest")}
+    except sqlite3.OperationalError:  # DB predates the valuations table
+        vals = {}
+
+    def detail(asset):
+        try:
+            return json.loads(vals[asset]["detail"] or "{}") if asset in vals else None
+        except ValueError:
+            return None
+    crypto = detail(CRYPTO_LINE)
+    read_today = bool(crypto) and vals[CRYPTO_LINE]["snapshot_date"] == date.today().isoformat()
+    metals = {l["line"]: detail(l["line"]) for l in lines
+              if l["type"] == "asset" and l["line"] in vals and categorize(l) == "metals"}
+    return exposure_mod.build(lines, category=categorize, source=line_source, holdings=holdings, accounts=accounts,
+                              line_holdings=line_holdings, crypto=crypto, crypto_line=CRYPTO_LINE,
+                              crypto_cash_rows=CRYPTO_CASH_ROWS, live_qty=READ_QTY if read_today else set(), metals=metals,
+                              over=EXPOSURE_OVER)
 
 
 def api_trend(params) -> dict:

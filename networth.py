@@ -107,12 +107,14 @@ def compute(today: str | None = None) -> dict:
             "SELECT asset, value, source, snapshot_date FROM v_valuations_latest")}
     except sqlite3.OperationalError:  # DB predates the valuations table
         vals = {}
-    used_ids, lines, warnings = set(), [], []
+    used_ids, lines, warnings, hit_ids = set(), [], [], []
 
     def live(patterns):
-        """(summed balance, oldest as_of, the accounts' type when they all share one) of the accounts matching."""
+        """(summed balance, oldest as_of, the accounts' type when they all share one) of the accounts matching; their
+        ids go in hit_ids, for the line's "accounts"."""
         hits = [a for a in accts if any(db.execute("SELECT ? LIKE ?", (a[1], p)).fetchone()[0] for p in patterns)]
         used_ids.update(a[0] for a in hits)
+        hit_ids[:] = [a[0] for a in hits]
         dates = [seen[a[0]] for a in hits if seen[a[0]] and abs(a[2] or 0) >= 0.01]
         kinds = {a[3] for a in hits}
         kind = kinds.pop() if len(kinds) == 1 else None
@@ -134,6 +136,7 @@ def compute(today: str | None = None) -> dict:
             continue
         is_liab = label in LIAB_ROWS
         sval = sheet.get(key)
+        hit_ids.clear()
         lval, as_of, kind = live(SYNCED[key]) if key in SYNCED else (None, None, None)
         if lval is not None and is_liab:
             lval = -lval  # liabilities are stored negative; the sheet lists them positive
@@ -153,6 +156,8 @@ def compute(today: str | None = None) -> dict:
                 "live": lval, "used": value, "from": src, "synced": synced, "as_of": as_of}
         if synced and kind:
             line["kind"] = kind  # the dashboard files a synced row by it (checking vs savings)
+        if synced:
+            line["accounts"] = list(hit_ids)  # the dashboard's Exposure card looks through them to their holdings
         lines.append(line)
 
     for aid, name, bal, kind, snap, _ in accts:
@@ -162,7 +167,7 @@ def compute(today: str | None = None) -> dict:
         liab = kind in ("credit", "loan")
         lines.append({"line": name, "type": "liability" if liab else "asset", "sheet": None,
                       "live": -bal if liab else bal, "used": -bal if liab else bal, "from": "live (no sheet row)",
-                      "synced": True, "as_of": seen[aid], "kind": kind})
+                      "synced": True, "as_of": seen[aid], "kind": kind, "accounts": [aid]})
 
     for aid, name, bal, kind, snap, _ in accts:
         if aid not in used_ids:

@@ -585,7 +585,7 @@ def test_page_shows_loading_and_never_leaves_a_blank_after_a_failed_request():
     parts = html[html.index("const PARTS = {"):html.index("const SKEL =")]
     owned = [i for cards in re.findall(r"cards: \[([^\]]*)\]", parts) for i in re.findall(r'"(\w+)"', cards)]
     grid = html[html.index('<div class="grid"'):html.index('id="totop"')]
-    assert sorted(owned) == sorted(re.findall(r'<section class="card span-\d+" id="(\w+)"', grid)) and len(owned) == 14
+    assert sorted(owned) == sorted(re.findall(r'<section class="card span-\d+" id="(\w+)"', grid)) and len(owned) == 15
     assert len(re.findall(r'url: "/api/\w+", fn: render\w+', parts)) == 12
     for slow in ("summary", "trend", "spending", "budget"):  # these wait on a sheet read, which the server allows 60 s
         assert re.search(rf"\b{slow}: \{{[^}}]*slow: true\}}", parts), slow
@@ -738,12 +738,12 @@ def test_page_sections_fold_have_a_nav_label_and_a_key_figure_slot():
     html = open(server.os.path.join(server.os.path.dirname(server.__file__), "index.html")).read()
     grid = html[html.index('<div class="grid"'):html.index('id="totop"')]
     heads = re.findall(r'<section class="card span-\d+" id="(\w+)" data-nav="([\w ]+)">', grid)
-    assert len(heads) == grid.count("<section") == 14 and heads[0] == ("draftscard", "Drafts")
-    assert len({i for i, _ in heads}) == 14
+    assert len(heads) == grid.count("<section") == 15 and heads[0] == ("draftscard", "Drafts")
+    assert len({i for i, _ in heads}) == 15
     for needle in ('const SEC_KEY = "wl.sections"', 'fig.id = "kf-" + sec.id', 'id="jump"', 'goSec("draftscard")',
                    "data warning", '<details><summary>Why</summary>', 'id="moredrafts"'):
         assert needle in html, needle
-    for sid in ("draftscard", "alloccard", "trendcard", "acctscard", "holdscard", "cardscard", "spendcard", "budget",
+    for sid in ("draftscard", "alloccard", "expcard", "trendcard", "acctscard", "holdscard", "cardscard", "spendcard", "budget",
                 "subscard", "cryptocard", "ira", "rentalcard"):
         assert f'kf("{sid}"' in html, sid
 
@@ -756,7 +756,7 @@ def test_page_cards_reorder_by_drag_or_buttons_and_remember_the_order():
                    'id="reorderbtn"', 'id="reorderbtn2"', 'id="reorderdone"', '>Reset order</button>',
                    'b.setAttribute("aria-label", `Move ${sec.dataset.nav} ${dir}`)', '[[-1, "up", "▲"], [1, "down", "▼"]]',
                    'e.pointerType !== "touch"', 'id="reordermsg" role="status"', "SEC_IDS.includes(id)",
-                   ".grid:not(.custom) > :is(#alloccard, #trendcard, #liabcard) { order: -1; }",
+                   ".grid:not(.custom) > :is(#alloccard, #trendcard, #liabcard) { order: -2; }", ".grid:not(.custom) > #expcard { order: -1; }",
                    ".grid.custom > section.card { grid-column: span var(--w, 12); }"):
         assert needle in html, needle
     assert "draggable=" not in html and "dragstart" not in html  # pointer events: HTML5 drag-and-drop fails on touch
@@ -1676,6 +1676,83 @@ def test_summary_lists_checking_then_savings(monkeypatch):
     by = {c["key"]: c for c in cats}
     assert by["checking"]["value"] == 500.0 and [l["line"] for l in by["checking"]["lines"]] == ["Checking", "Wallet"]
     assert by["savings"]["value"] == 800.0 and [l["line"] for l in by["savings"]["lines"]] == ["Savings"]
+
+
+def test_exposure_regroups_the_same_assets_by_asset_class(dbfile, monkeypatch):
+    """The Exposure card: the Assets card's lines looked through to holdings, adding up to the same total. The IRA's
+    "BTC" (Grayscale's Mini Trust ETF) and FBTC join the wallets' coins in Bitcoin; the exchange's own synced account
+    (kind crypto, no networth line) is not counted again; a typed-in 401(k) with no holdings stays one line."""
+    con = ctdb.connect(dbfile)
+    for aid, kind, bal in (("ira", "retirement", "10000.00"), ("chk", "checking", "2000.00")):
+        con.execute("INSERT INTO account_kind VALUES (?,?,NULL)", (aid, kind))
+        con.execute(ctdb.UPSERT_BALANCE, (TODAY, "simplefin", aid, f"Test {aid} (9999)", "Bank", bal, None, "USD", None))
+    con.executemany("INSERT INTO holdings VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)", [
+        (TODAY, "simplefin", "ira", "Test ira (9999)", "Fid", "k1", "BTC", "Grayscale Bitcoin Mini Trust ETF", "100", "30", "3000", None, "USD"),
+        (TODAY, "simplefin", "ira", "Test ira (9999)", "Fid", "k2", "FBTC", "Fidelity Wise Origin Bitcoin", "20", "100", "2000", None, "USD"),
+        (TODAY, "simplefin", "ira", "Test ira (9999)", "Fid", "k3", "PSLV", "Sprott Physical Silver Trust", "100", "15", "1500", None, "USD"),
+        (TODAY, "simplefin", "ira", "Test ira (9999)", "Fid", "k4", "GDX", "Gold Miners", "10", "50", "500", None, "USD"),
+        (TODAY, "simplefin", "ira", "Test ira (9999)", "Fid", "k5", "SPAXX", "Money Market", "3000", "1", "3000", None, "USD"),
+        (TODAY, "simplefin", "x1", "Test x1 (1234)", "CB", "k6", "BTC", "Grayscale Bitcoin Mini Trust ETF", "0.5", "0", "0", None, "USD")])
+    detail = {"holdings": [
+        {"wallet": "Cold", "coin": "BTC", "value": 8000.0, "qty_source": "onchain", "counted": True},
+        {"wallet": "Cold", "coin": "USDC", "value": 1000.0, "qty_source": "onchain", "counted": True}],
+        "by_coin": {"BTC": {"price": 80000.0, "value": 8000.0}}}
+    metals = {"metals": {"gold": {"spot": 4000.0, "oz": 1, "value": 4000.0}}}
+    con.executemany("INSERT INTO valuations VALUES (?,?,?,?,?,?)", [
+        (TODAY, server.CRYPTO_LINE, 9000.0, "qty: onchain", json.dumps(detail), TODAY),
+        (TODAY, "Total metals value", 4000.0, "spot", json.dumps(metals), TODAY)])
+    con.commit()
+    con.close()
+    lines = [
+        {"line": "IRA", "type": "asset", "used": 10000.0, "from": "live", "synced": True, "kind": "retirement",
+         "accounts": ["ira"]},
+        {"line": "Checking", "type": "asset", "used": 2000.0, "from": "live", "synced": True, "kind": "checking",
+         "accounts": ["chk"]},
+        {"line": server.CRYPTO_LINE, "type": "asset", "used": 9000.0, "from": "live reading (qty: onchain)", "synced": False},
+        {"line": "Total metals value", "type": "asset", "used": 4000.0, "from": "estimate (spot)", "synced": False},
+        {"line": "401k pre-tax", "type": "asset", "used": 7000.0, "from": "sheet", "synced": False},
+        {"line": "Mortgage", "type": "liability", "used": 5000.0, "from": "sheet", "synced": False}]
+    data = {"lines": lines, "assets": 32000.0, "liabilities": 5000.0, "net_worth": 27000.0, "warnings": []}
+    monkeypatch.setattr(server, "networth", lambda refresh=False: {"data": data, "error": None, "fetched": 0.0})
+    monkeypatch.setattr(server, "synced_series", lambda: [])
+    monkeypatch.setattr(server, "STATUS", "/nonexistent")
+    monkeypatch.setattr(server, "EXACT", {"IRA": "retirement", "Total metals value": "metals", "401k pre-tax": "retirement"})
+    monkeypatch.setattr(server, "EXPOSURE_OVER", {})
+    monkeypatch.setattr(server, "EXPOSURE_LINES", {})
+    s = server.api_summary({})
+    e = s["exposure"]
+    assets_total = sum(c["value"] for c in s["categories"] if c["type"] == "asset")
+    assert e["total"] == assets_total == s["assets"] == 32000.0  # same assets, regrouped
+    assert sum(c["value"] for c in e["classes"]) == pytest.approx(assets_total)
+    k = {c["key"]: c for c in e["classes"]}
+    assert k["bitcoin"]["value"] == 13000.0  # 8000 coins + 3000 Mini Trust + 2000 FBTC; the exchange feed's 0.5 not again
+    assert {l["line"] for l in k["bitcoin"]["lines"]} == {"Cold BTC", "BTC · Test ira", "FBTC · Test ira"}
+    assert k["cash"]["value"] == 6000.0  # checking 2000 + SPAXX 3000 + USDC 1000
+    assert k["metals"]["value"] == 6000.0 and k["metals"]["parts"] == [
+        {"label": "Physical & funds", "value": 5500.0}, {"label": "Miners", "value": 500.0}]
+    assert k["unclassified"]["lines"] == [{"line": "401k pre-tax", "value": 7000.0, "source": "sheet"}]
+    assert "mortgage" not in k and e["assumed"] == []
+    # a typed-in line looked through to hand-entered positions (dashboard.exposure_lines)
+    con = ctdb.connect(dbfile)
+    con.executemany("INSERT INTO holdings VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)", [
+        (TODAY, "manual", "k401", "Example 401(k)", "Plan", "m1", "ZZB01", "Example Treasury Bond Fund", "1", "6000", "6000", None, "USD"),
+        (TODAY, "manual", "k401", "Example 401(k)", "Plan", "m2", "ZZI01", "Example Index Fund", "1", "1000", "1000", None, "USD")])
+    con.commit()
+    con.close()
+    monkeypatch.setattr(server, "EXPOSURE_LINES", {"401k pre-tax": ["Example 401(k)%"]})
+    k = {c["key"]: c for c in server.api_summary({})["exposure"]["classes"]}
+    assert k["bonds"]["value"] == 6000.0 and k["stocks"]["value"] == 1000.0 and "unclassified" not in k
+
+
+def test_summary_survives_an_exposure_failure(monkeypatch):
+    data = {"net_worth": 100.0, "assets": 100.0, "liabilities": 0.0, "warnings": [], "lines": [
+        {"line": "Checking", "type": "asset", "used": 100.0, "from": "live", "synced": True, "kind": "checking"}]}
+    monkeypatch.setattr(server, "networth", lambda refresh=False: {"data": data, "error": None, "fetched": 0})
+    monkeypatch.setattr(server, "synced_series", lambda: [])
+    monkeypatch.setattr(server, "STATUS", "/nonexistent")
+    monkeypatch.setattr(server, "exposure", lambda lines: 1 / 0)
+    s = server.api_summary({})
+    assert s["exposure"] is None and s["assets"] == 100.0
 
 
 # ---------- app shell: installable web app (PWA) and the Android app's asset links ----------

@@ -45,10 +45,11 @@ WAITING = "[data-load]"  # a card (or the totals) that is loading, failed, or sh
 API = ("summary", "trend", "accounts", "holdings", "crypto", "cards", "spending", "drafts", "budget", "subscriptions",
        "rental", "inherited_ira", "last", "sync", "account_txns?id=chk")
 SHEET_ONLY = {"budget", "cryptocard", "ira", "rentalcard"}  # cards a ledger with no personal.json has nothing for
-CHARTS = ("donut", "liabdonut", "trend", "spend", "pace", "rentalchart", "iratrend")
+CHARTS = ("donut", "expdonut", "liabdonut", "trend", "spend", "pace", "rentalchart", "iratrend")
 # something each card can only say once its data is in
 CARD_SAYS = {
-    "draftscard": "EXAMPLE EMPLOYER PAYROLL", "alloccard": "Checking & cash", "trendcard": "daily snapshots",
+    "draftscard": "EXAMPLE EMPLOYER PAYROLL", "alloccard": "Checking & cash", "expcard": "Stocks & equity funds",
+    "trendcard": "daily snapshots",
     "liabcard": "Total owed", "cardscard": "Example Rewards Card", "acctscard": "Example Bank Checking",
     "holdscard": "Total Market Fund", "spendcard": "Income vs spending", "txcard": "Example Coffee Roasters",
     "budget": "Groceries", "subscard": re.compile("streamco", re.I), "cryptocard": "Cold Wallet",
@@ -489,6 +490,57 @@ def test_assets_and_liabilities_tiles_say_whats_behind_the_number(desk):
     color = desk.evaluate("el => getComputedStyle(el).backgroundColor", dot.element_handle())
     rgb = desk.evaluate("c => { const e = document.createElement('i'); e.style.color = c; document.body.append(e); const v = getComputedStyle(e).color; e.remove(); return v; }", slices[1][2])
     assert color == rgb, (color, rgb)
+
+
+# the fixture's assets by asset class: cash = checking + savings + typed-in cash + the brokerage's money market; bitcoin =
+# the wallets' coins + the brokerage's FBTC; metals = gold and silver at spot; the rest as the Assets card has them
+EXPOSURE = {"Real estate": F.HOME, "Stocks & equity funds": 60000 + 32000 + 90000, "Bonds": 20000 + 28000,
+            "Cash": 6400 + 21000 + F.CASH + 15000, "Bitcoin": 25000 + 1000 + 9000, "Vehicles": F.CAR,
+            "Precious metals": F.METALS, "Ethereum": 4500}
+
+
+def test_exposure_regroups_the_assets_by_asset_class(desk):
+    """Same total as Assets; the bitcoin fund sits with the coins, each row opens to where its money is."""
+    all_loaded(desk)
+    assert sum(EXPOSURE.values()) == F.ASSETS
+    rows = desk.locator("#expcats tr.cat")
+    expect(rows).to_have_count(len(EXPOSURE))
+    got = {r.split("\t")[0].strip(): r.split("\t")[1].strip() for r in rows.all_inner_texts()}
+    assert got == {k: f"${v:,.0f}" for k, v in EXPOSURE.items()}, got
+    assert [r.split("\t")[0].strip() for r in rows.all_inner_texts()][:2] == ["Real estate", "Stocks & equity funds"]  # largest first
+    expect(desk.locator("#expcats tr.total")).to_contain_text(ASSETS)
+    expect(desk.locator("#expdonutc")).to_have_text(desk.locator("#donutc").inner_text())
+    expect(desk.locator("#kf-expcard")).to_have_text(re.compile(r"^Real estate \d+\.\d%$"))
+    btc = desk.locator('#expcats tr.cat[data-k="bitcoin"]')
+    subs = desk.locator('#expcats tr.sub[data-p="bitcoin"]')
+    expect(subs.first).to_be_hidden()
+    btc.click()
+    expect(btc).to_have_attribute("aria-expanded", "true")
+    expect(subs).to_have_count(3)
+    assert [t.split("\t")[0].strip() for t in subs.all_inner_texts()] == ["Cold Wallet BTC", "FBTC · Individual Brokerage", "Kraken BTC"]
+    expect(subs.nth(1).locator(".badge")).to_have_text("live")
+    btc.press("Enter")
+    expect(subs.first).to_be_hidden()
+    slices = desk.evaluate("""() => { const c = Chart.getChart('expdonut'), d = c.data.datasets[0];
+        return d.data.map((v, i) => [c.data.labels[i], v, d.backgroundColor[i]]); }""")
+    assert {l: v for l, v, _ in slices} == EXPOSURE and len({c for _, _, c in slices}) == len(slices)  # each its own colour
+    swatch = desk.evaluate("() => getComputedStyle(document.querySelector('#expcats tr.cat[data-k=\"bitcoin\"] .sw')).backgroundColor")
+    rgb = desk.evaluate("c => { const e = document.createElement('i'); e.style.color = c; document.body.append(e); const v = getComputedStyle(e).color; e.remove(); return v; }",
+                        next(c for l, _, c in slices if l == "Bitcoin"))
+    assert swatch == rgb, (swatch, rgb)  # the row's dot is its slice's colour
+    expect(desk.locator("#jump button[data-sec=expcard]")).to_have_text("Exposure")
+    fits_the_screen(desk)
+
+
+def test_exposure_on_a_phone(phone):
+    all_loaded(phone)
+    expect(phone.locator("#expcard")).to_have_class(re.compile(r"\bcollapsed\b"))
+    expect(phone.locator("#kf-expcard")).to_contain_text("Real estate")
+    phone.locator("#expcard > .sechd").click()
+    phone.locator('#expcats tr.cat[data-k="cash"]').click()
+    expect(phone.locator('#expcats tr.sub[data-p="cash"]').first).to_be_visible()
+    expect(phone.locator('#expcats tr.sub[data-p="cash"]', has_text="SPAXX · Individual Brokerage")).to_be_visible()
+    fits_the_screen(phone)
 
 
 def test_desktop_fits_and_controls_are_reachable(desk):
@@ -1312,7 +1364,8 @@ def test_page_loads_nothing_else_from_outside_and_the_test_copy_of_chartjs_is_th
 
 # ---------- the public demo ----------
 DEMO_SAYS = {  # what each demo card can only say once the demo's own data is in
-    "draftscard": "DEMO EMPLOYER INC PAYROLL", "alloccard": "Checking & cash", "trendcard": "daily snapshots",
+    "draftscard": "DEMO EMPLOYER INC PAYROLL", "alloccard": "Checking & cash", "expcard": "Stocks & equity funds",
+    "trendcard": "daily snapshots",
     "liabcard": "Total owed", "cardscard": "Demo Rewards Visa", "acctscard": "Demo Bank Checking",
     "holdscard": "VFFVX", "spendcard": "Income vs spending", "txcard": "Demo", "budget": "Groceries",
     "subscard": re.compile("netflix", re.I), "cryptocard": "Hardware wallet",

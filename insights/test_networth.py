@@ -195,3 +195,11 @@ def test_synced_row_carries_its_accounts_type_when_they_share_one(nw):
     assert lines["Checking"]["kind"] == "checking" and lines["Savings"]["kind"] == "savings"
     assert "kind" not in lines["Cash"]  # sheet only
     assert lines["Other Card (6666)"]["kind"] == "credit"  # no sheet row: as before
+
+
+def test_synced_row_lists_its_accounts(nw):
+    """The dashboard's Exposure card looks a synced row through to the holdings of these accounts."""
+    lines = {l["line"]: l for l in networth.compute(DAY)["lines"]}
+    assert lines["Brokerage"]["accounts"] == ["brk"] and lines["Roth IRA"]["accounts"] == ["ira"]
+    assert lines["Other Card (6666)"]["accounts"] == ["cc2"]  # no sheet row
+    assert "accounts" not in lines["Cash"] and "accounts" not in lines["Home"]  # typed in, valued

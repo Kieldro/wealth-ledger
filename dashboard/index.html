@@ -265,6 +265,9 @@ tr.cat { cursor: pointer; }
 tr.cat:hover td { background: var(--surface-2); }
 tr.sub td { font-size: 12px; color: var(--text-2); padding-top: 3px; padding-bottom: 3px; }
 tr.sub td:first-child { padding-left: 26px; }
+tr.sub.part td { font-weight: 600; color: var(--text); }
+tr.sub.inpart td:first-child { padding-left: 40px; }
+#expcats td.name { max-width: 360px; }
 .sw { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 8px; vertical-align: -1px; }
 .badge { display: inline-block; font-size: 10.5px; font-weight: 600; padding: 1px 6px; border-radius: 5px; letter-spacing: .02em; text-transform: uppercase; white-space: nowrap; }
 .b-live { background: color-mix(in srgb, var(--pos) 16%, transparent); color: var(--pos); }
@@ -458,7 +461,8 @@ footer code { font-size: 11.5px; }
 }
 
 @media (min-width: 1001px) {  /* wide screens keep assets, trend and liabilities on top; drafts sit beside the cards they pay */
-  .grid:not(.custom) > :is(#alloccard, #trendcard, #liabcard) { order: -1; }
+  .grid:not(.custom) > :is(#alloccard, #trendcard, #liabcard) { order: -2; }
+  .grid:not(.custom) > #expcard { order: -1; }  /* under them, full width: after Assets in the page's own order */
   .grid:not(.custom) > #alloccard, .grid.custom > .tall { grid-row: span 2; }  /* trend and liabilities stack beside it */
   .grid.custom > section.card { grid-column: span var(--w, 12); }  /* a viewer's own order: widths from fitRows() */
 }
@@ -613,6 +617,16 @@ if ("serviceWorker" in navigator) addEventListener("load", function () { navigat
         <div class="donut"><canvas id="donut" aria-label="Asset allocation donut" role="img"></canvas><div class="c"><span class="note">assets</span><b id="donutc">—</b></div></div>
         <div class="tw"><table id="cats"></table></div>
       </div>
+    </section>
+
+    <section class="card span-12" id="expcard" data-nav="Exposure">
+      <div class="hd"><h2>Exposure by asset class</h2><span class="note">tap a row for where it comes from</span></div>
+      <p class="sub">The same assets, grouped by what they hold rather than where: funds are looked through to the asset (a bitcoin ETF counts as Bitcoin next to the coins in wallets, a silver trust as Precious metals next to the bars), and the crypto and metals totals are split by coin and metal. A balance with no holdings to look through stays one line, under the class its account implies.</p>
+      <div class="alloc">
+        <div class="donut"><canvas id="expdonut" aria-label="Exposure by asset class donut" role="img"></canvas><div class="c"><span class="note">assets</span><b id="expdonutc">—</b></div></div>
+        <div class="tw"><table id="expcats"></table></div>
+      </div>
+      <p class="note" id="expnote" style="margin:8px 0 0"></p>
     </section>
 
     <section class="card span-5" id="trendcard" data-nav="Trend">
@@ -1336,7 +1350,8 @@ function renderSummary(s) {
   renderNW(s);
   if (s.net_worth == null) {  // no balance sheet at all (the warning above says why): say so rather than leave blanks
     $("assets").textContent = $("liabs").textContent = $("donutc").textContent = $("liabdonutc").textContent = "unavailable";
-    for (const id of ["cats", "liabcats"]) if (!$(id).rows.length) $(id).innerHTML = '<tr><td class="note">Unavailable until the balance sheet can be read.</td></tr>';
+    $("expdonutc").textContent = "unavailable";
+    for (const id of ["cats", "liabcats", "expcats"]) if (!$(id).rows.length) $(id).innerHTML = '<tr><td class="note">Unavailable until the balance sheet can be read.</td></tr>';
     return;
   }
 
@@ -1380,6 +1395,7 @@ function renderSummary(s) {
   // the mortgage is most of the debt: every other slice is drawn at least MIN_SLICE of the ring so it can be seen and
   // hovered; the tooltip and the table keep the real amounts
   drawDonut("liabdonut", slices.map(x => ({...x, color: css(x.color), shown: Math.max(x.value, MIN_SLICE * owedTotal)})), owedTotal);
+  renderExposure(s.exposure);
   if (DEMO) window.demoSummary?.(s);
 }
 
@@ -1445,6 +1461,61 @@ function catTable(id, list, totalLabel, assetTotal, lineColor = {}) {
     tr.onkeydown = e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); tr.onclick(); } };
   });
 }
+// Exposure: the same assets by asset class (server: insights/exposure.py), the Assets card's donut and table. Each
+// class's rows say where its money is ("FBTC · Roth IRA", "Cold Wallet BTC"); Precious metals adds sub-totals for its
+// physical metal and metal funds vs its miners. Colours are the theme's series colours, some mixed for the classes
+// the Assets card has no colour of its own for.
+const EXP_COLOR = {stocks: ["--s3"], bonds: ["--s1"], cash: ["--s9"], bitcoin: ["--s4"], ethereum: ["--s7", "--s1", .5],
+  solana: ["--s7", "--s9", .5], monero: ["--s2"], crypto_other: ["--s4", "--surface", .5], metals: ["--s5"],
+  mining: ["--s2", "--muted", .5], uranium: ["--s6", "--s4", .5], realestate: ["--s6"], vehicles: ["--s7"], other: ["--s8"],
+  unclassified: ["--muted"]};
+function rgbOf(c) {
+  const e = document.createElement("i"); e.style.color = c; document.body.append(e);
+  const v = (getComputedStyle(e).color.match(/[\d.]+/g) || [0, 0, 0]).map(Number); e.remove();
+  return v;
+}
+function expColor(key) {
+  const [a, b, w] = EXP_COLOR[key] || ["--muted"];
+  if (!b) return css(a);
+  const x = rgbOf(css(a)), y = rgbOf(css(b));
+  return `rgb(${[0, 1, 2].map(i => Math.round(x[i] * w + y[i] * (1 - w))).join(", ")})`;
+}
+function renderExposure(e) {
+  const t = $("expcats");
+  if (!e || !e.classes) {
+    t.innerHTML = '<tr><td class="note">Unavailable: the asset classes could not be worked out this time (see the server log).</td></tr>';
+    $("expdonutc").textContent = "—"; $("expnote").textContent = ""; kf("expcard", ""); charts.expdonut?.destroy(); delete charts.expdonut;
+    return;
+  }
+  const total = e.total, color = Object.fromEntries(e.classes.map(c => [c.key, expColor(c.key)]));
+  const pct = v => total ? (100 * v / total).toFixed(1) + "%" : "";
+  const row = (l, cls) => `<tr class="sub${cls}" data-p="${esc(l.k)}" hidden><td class="name" title="${esc(l.title ? l.line + " · " + l.title : l.line)}">${esc(l.line)}${l.assumed ? ' <span class="badge b-mixed" title="Ticker not recognised: counted as stocks. Set its class in personal.json dashboard.exposure.">assumed</span>' : ""}</td><td class="r">${f0(l.value)}</td><td class="hide-sm"></td><td class="r">${l.source ? `<span class="badge b-${esc(l.source)}">${esc(l.source)}</span>` : ""}</td></tr>`;
+  let rows = `<thead><tr><th>Asset class</th><th class="r">Value</th><th class="r hide-sm">% assets</th><th class="r">Source</th></tr></thead><tbody>`;
+  for (const c of e.classes) {
+    rows += `<tr class="cat" data-k="${esc(c.key)}" tabindex="0" role="button" aria-expanded="false"><td><span class="sw" style="background:${color[c.key]}"></span>${esc(c.label)}</td>
+      <td class="r ${c.value < 0 ? "down" : ""}">${f0(c.value)}</td><td class="r hide-sm">${pct(c.value)}</td><td class="r">${srcBadge(c)}</td></tr>`;
+    if (c.parts) for (const p of c.parts) {
+      rows += row({k: c.key, line: p.label, value: p.value}, " part");
+      for (const l of c.lines.filter(l => l.part === p.label)) rows += row({...l, k: c.key}, " inpart");
+    } else for (const l of c.lines) rows += row({...l, k: c.key}, "");
+  }
+  rows += `<tr class="total"><td>Total assets</td><td class="r">${f0(total)}</td><td class="hide-sm"></td><td></td></tr></tbody>`;
+  t.innerHTML = rows;
+  t.querySelectorAll("tr.cat").forEach(tr => {
+    tr.onclick = () => {
+      const open = tr.getAttribute("aria-expanded") !== "true";
+      tr.setAttribute("aria-expanded", String(open));
+      t.querySelectorAll(`tr[data-p="${tr.dataset.k}"]`).forEach(x => x.hidden = !open);
+    };
+    tr.onkeydown = ev => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); tr.onclick(); } };
+  });
+  $("expdonutc").textContent = compact(total);
+  drawDonut("expdonut", e.classes.filter(c => c.value > 0).map(c => ({label: c.label, value: c.value, color: color[c.key]})), total);
+  const top = e.classes.find(c => c.value > 0);
+  kf("expcard", top ? `${esc(top.label)} ${pct(top.value)}` : "");
+  $("expnote").textContent = e.assumed?.length ? `Not recognised, counted as stocks: ${e.assumed.join(", ")}. Give each its class in personal.json "dashboard": {"exposure": {"TICKER": "class"}}.` : "";
+}
+
 // slices: [{label, value, color, shown (the size drawn, when not the value)}]; the tooltip says the real value
 function drawDonut(id, slices, total) {
   if (!window.Chart) return;
@@ -2542,7 +2613,7 @@ let loadedAt = 0, loading = false;
 // One request per part of the page: its address, what draws it, and the cards it fills. slow = may wait on the server
 // reading the balance sheet or the budget sheet.
 const PARTS = {
-  summary: {url: "/api/summary", fn: renderSummary, cards: ["alloccard", "liabcard"], slow: true},
+  summary: {url: "/api/summary", fn: renderSummary, cards: ["alloccard", "expcard", "liabcard"], slow: true},
   trend: {url: "/api/trend", fn: renderTrend, cards: ["trendcard"], slow: true},
   accounts: {url: "/api/accounts", fn: renderAccounts, cards: ["acctscard"]},
   holdings: {url: "/api/holdings", fn: renderHoldings, cards: ["holdscard"]},
