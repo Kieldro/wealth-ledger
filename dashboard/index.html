@@ -1519,7 +1519,7 @@ function drawDonut(id, slices, total, labels = false) {
     type: "doughnut",
     data: {labels: slices.map(x => x.label), datasets: [{data: slices.map(x => x.shown ?? x.value), backgroundColor: slices.map(x => x.color),
       borderColor: css("--surface"), borderWidth: 2, hoverOffset: 4}]},
-    options: {cutout: "68%", responsive: true, maintainAspectRatio: false, animation: false, layout: labels ? {padding: ({chart: c}) => donutPad(c)} : {},
+    options: {cutout: "40%", responsive: true, maintainAspectRatio: false, animation: false, layout: labels ? {padding: ({chart: c}) => donutPad(c)} : {},
       plugins: {legend: {display: false}, tooltip: {callbacks: {label: ctx => { const v = slices[ctx.dataIndex].value; return ` ${f0(v)} · ${(100 * v / total).toFixed(1)}%`; }}}}},
     plugins: labels ? [pointers(slices, total)] : []
   });

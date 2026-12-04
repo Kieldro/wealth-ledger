@@ -585,6 +585,8 @@ def test_asset_classes_keep_their_colours_in_every_theme(desk):
     for cid in ("donut", "expdonut", "liabdonut"):
         donut = desk.locator(f".donut:has(#{cid})")
         assert donut.evaluate("el => el.children.length") == 1 and donut.inner_text().strip() == "", cid  # just the ring
+        hole = desk.evaluate("id => { const a = Chart.getChart(id).getDatasetMeta(0).data[0]; return a.innerRadius / a.outerRadius; }", cid)
+        assert 0.38 < hole < 0.42, (cid, hole)  # a thick ring: the hole is 40% across
 
 
 def pointer_labels(page, cid: str) -> dict:
