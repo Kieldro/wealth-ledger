@@ -1465,8 +1465,8 @@ function catTable(id, list, totalLabel, assetTotal, lineColor = {}) {
   });
 }
 // Exposure: the same assets by asset class (server: insights/exposure.py), the Assets card's donut and table. Each
-// class's rows say where its money is ("FBTC · Roth IRA", "Cold Wallet BTC"); Precious metals adds sub-totals for its
-// physical metal and metal funds vs its miners. Colours are the theme's series colours, some mixed for the classes
+// class's rows say where its money is ("FBTC · Roth IRA", "Cold Wallet BTC"); Precious metals adds a sub-total per
+// metal (gold, silver, platinum & palladium), its miners marked and summed in the sub-total's note. Colours are the theme's series colours, some mixed for the classes
 // the Assets card has no colour of its own for.
 const EXP_COLOR = {stocks: ["--s3"], bonds: ["--s1"], cash: ["--s9"], bitcoin: ["--s4"], ethereum: ["--s7", "--s1", .5],
   solana: ["--s7", "--s9", .5], monero: ["--s2"], crypto_other: ["--s4", "--surface", .5], metals: ["--s5"],
@@ -1492,13 +1492,13 @@ function renderExposure(e) {
   }
   const total = e.total, color = Object.fromEntries(e.classes.map(c => [c.key, expColor(c.key)]));
   const pct = v => total ? (100 * v / total).toFixed(1) + "%" : "";
-  const row = (l, cls) => `<tr class="sub${cls}" data-p="${esc(l.k)}" hidden><td class="name" title="${esc(l.title ? l.line + " · " + l.title : l.line)}">${esc(l.line)}${l.assumed ? ' <span class="badge b-mixed" title="Ticker not recognised: counted as stocks. Set its class in personal.json dashboard.exposure.">assumed</span>' : ""}</td><td class="r">${f0(l.value)}</td><td class="hide-sm"></td><td class="r">${l.source ? `<span class="badge b-${esc(l.source)}">${esc(l.source)}</span>` : ""}</td></tr>`;
+  const row = (l, cls) => `<tr class="sub${cls}" data-p="${esc(l.k)}" hidden><td class="name" title="${esc(l.title ? l.line + " · " + l.title : l.line)}">${esc(l.line)}${l.miner ? ' <span class="badge b-mixed" title="A miner of this metal: its shares, not the metal">miner</span>' : ""}${l.note ? ` <span class="note">${esc(l.note)}</span>` : ""}${l.assumed ? ' <span class="badge b-mixed" title="Ticker not recognised: counted as stocks. Set its class in personal.json dashboard.exposure.">assumed</span>' : ""}</td><td class="r">${f0(l.value)}</td><td class="hide-sm"></td><td class="r">${l.source ? `<span class="badge b-${esc(l.source)}">${esc(l.source)}</span>` : ""}</td></tr>`;
   let rows = `<thead><tr><th>Asset class</th><th class="r">Value</th><th class="r hide-sm">% assets</th><th class="r">Source</th></tr></thead><tbody>`;
   for (const c of e.classes) {
     rows += `<tr class="cat" data-k="${esc(c.key)}" tabindex="0" role="button" aria-expanded="false"><td><span class="sw" style="background:${color[c.key]}"></span>${esc(c.label)}</td>
       <td class="r ${c.value < 0 ? "down" : ""}">${f0(c.value)}</td><td class="r hide-sm">${pct(c.value)}</td><td class="r">${srcBadge(c)}</td></tr>`;
     if (c.parts) for (const p of c.parts) {
-      rows += row({k: c.key, line: p.label, value: p.value}, " part");
+      rows += row({k: c.key, line: p.label, value: p.value, note: p.miners ? `incl. miners ${f0(p.miners)}` : ""}, " part");
       for (const l of c.lines.filter(l => l.part === p.label)) rows += row({...l, k: c.key}, " inpart");
     } else for (const l of c.lines) rows += row({...l, k: c.key}, "");
   }

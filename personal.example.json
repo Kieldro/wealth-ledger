@@ -87,7 +87,7 @@
   "web_connect": false,
   "theme": "graphite",
   "ledger_start": "2026-01-01",
-  "_exposure": "Optional. The Exposure card's asset class for a ticker (matched without case) or a whole balance-sheet line (its label, exactly), when the built-in map of well-known tickers gets it wrong or doesn't know it (the card lists those it counted as stocks by default). Classes: stocks bonds cash bitcoin ethereum solana monero crypto_other metals (physical metal and metal funds) miners (precious-metal miners, shown inside Precious metals) mining (industrial metals and mining) uranium realestate vehicles other unclassified.",
+  "_exposure": "Optional. The Exposure card's asset class for a ticker (matched without case) or a whole balance-sheet line (its label, exactly), when the built-in map of well-known tickers gets it wrong or doesn't know it (the card lists those it counted as stocks by default). Classes: stocks bonds cash bitcoin ethereum solana monero crypto_other metals (physical metal and metal funds) miners (precious-metal miners, shown inside Precious metals) gold silver platinum_palladium (a metal fund of that metal, inside Precious metals) gold_miners silver_miners platinum_palladium_miners (a miner of that metal) mining (industrial metals and mining) uranium realestate vehicles other unclassified.",
   "exposure": {"EXAMPLEFUND": "bonds", "Example typed-in brokerage": "stocks"},
   "_exposure_lines": "Optional. A typed-in balance-sheet line (label) -> account_name LIKE patterns whose holdings (e.g. entered by hand for a 401(k) the feeds can't see) the Exposure card looks it through to, scaled to the line's value.",
   "exposure_lines": {"Example 401(k)": ["Example Plan 401(k)%"]},

@@ -529,6 +529,11 @@ def test_exposure_regroups_the_assets_by_asset_class(desk):
                         next(c for l, _, c in slices if l == "Bitcoin"))
     assert swatch == rgb, (swatch, rgb)  # the row's dot is its slice's colour
     expect(desk.locator("#jump button[data-sec=expcard]")).to_have_text("Exposure")
+    desk.locator('#expcats tr.cat[data-k="metals"]').click()  # a sub-total per metal, its holdings under it
+    metal = desk.locator('#expcats tr.sub[data-p="metals"]')
+    assert [t.split("\t")[:2] for t in metal.all_inner_texts()] == [
+        ["Gold", "$8,000"], ["Physical gold (2 oz)", "$8,000"], ["Silver", "$1,000"], ["Physical silver (20 oz)", "$1,000"]]
+    expect(desk.locator('#expcats tr.sub.part[data-p="metals"]')).to_have_count(2)
     fits_the_screen(desk)
 
 

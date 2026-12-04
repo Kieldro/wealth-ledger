@@ -3,7 +3,8 @@
 The same asset lines as the Assets card (networth.py), regrouped. A synced brokerage, IRA or HSA line is looked through
 to its positions (v_holdings_latest) and each position is classed by its ticker: a spot bitcoin fund counts as Bitcoin
 next to the coins in wallets, a physical-silver trust as Precious metals next to the bars in the safe. The crypto total
-is split by coin, the metals total by metal. A line with nothing to look through (a typed-in 401(k) total) keeps the
+is split by coin. Precious metals is one class with a sub-total per metal (gold, silver, platinum & palladium, other):
+the bars and coins of that metal, its funds and its miners (marked as miners, so that split still shows). A line with nothing to look through (a typed-in 401(k) total) keeps the
 class its Assets category implies, and says so ("Funds, not looked through").
 
 Classing a position, first match wins:
@@ -40,10 +41,13 @@ CLASSES = [
     ("unclassified", "Funds, not looked through"),
 ]
 LABEL = dict(CLASSES)
-# Precious metals is one class (one donut slice) in two parts, shown as sub-totals in its rows
-PHYSICAL, MINERS = "Physical & funds", "Miners"
-# "miners" is an override value meaning precious-metal miners (inside Precious metals); every CLASSES key is one too
-OVERRIDE_CLASSES = set(LABEL) | {"miners"}
+# Precious metals is one class (one donut slice) with a sub-total per metal in its rows; miners sit under their metal
+GOLD, SILVER, PGM, OTHER_METAL = "Gold", "Silver", "Platinum & palladium", "Other"
+METALS = (GOLD, SILVER, PGM, OTHER_METAL)
+# override values beyond the CLASSES keys: "miners" (precious-metal miners, metal from the ticker or description) and
+# a metal, alone (its bars, coins and funds) or with "_miners"
+METAL_OVER = {"gold": GOLD, "silver": SILVER, "platinum": PGM, "palladium": PGM, "pgm": PGM, "platinum_palladium": PGM}
+OVERRIDE_CLASSES = set(LABEL) | {"miners"} | set(METAL_OVER) | {f"{k}_miners" for k in METAL_OVER}
 SMALL_COIN = 0.005  # a coin class under this share of all assets is shown inside Other crypto
 COIN_CLASSES = ("ethereum", "solana", "monero")
 
@@ -70,6 +74,15 @@ _T = {
     "cash": "SGOV BIL BILS SHV TFLO USFR CASH FCASH CORE",
 }
 TICKERS: dict[str, str] = {s: cls for cls, syms in _T.items() for s in syms.split()}
+# the metal behind a metal fund or a precious-metal miner (streaming and royalty companies under gold); a fund of more
+# than one metal (CEF, GLTR) is Other
+_M = {
+    GOLD: "GLD IAU IAUM GLDM SGOL PHYS BAR AAAU OUNZ GDX GDXJ RING SGDM SGDJ GOAU GLDX AEM AGI NEM B GOLD WPM FNV RGLD "
+          "KGC AU GFI HMY EQX IAG NGD BTG OR EGO DRD NG FSM SSRM",
+    SILVER: "SLV SIVR PSLV SIL SILJ AG PAAS HL CDE EXK SVM USAS SILV",
+    PGM: "PPLT PALL SPPP SBSW IMPUY ANGPY PLG",
+}
+METAL_OF: dict[str, str] = {s: m for m, syms in _M.items() for s in syms.split()}
 # a coin's class when it is the coin itself (an exchange account's position, a wallet in the crypto total)
 COINS = {"BTC": "bitcoin", "XBT": "bitcoin", "ETH": "ethereum", "ETH2": "ethereum", "STETH": "ethereum",
          "WETH": "ethereum", "SOL": "solana", "XMR": "monero"}
@@ -106,35 +119,48 @@ def overrides(raw: dict | None) -> dict[str, str]:
     return out
 
 
-def _split(cls: str) -> tuple[str, str | None]:
-    """An internal class ("miners" included) -> (card class, its part of Precious metals or None)."""
-    if cls == "miners":
-        return "metals", MINERS
-    return cls, PHYSICAL if cls == "metals" else None
+def metal_of(sym: str = "", text: str = "") -> str:
+    """The metal a metal fund, miner or holding is about: the ticker map, else the one metal its name says, else Other."""
+    if norm(sym) in METAL_OF:
+        return METAL_OF[norm(sym)]
+    said = {m for pat, m in ((r"\bgold\b", GOLD), (r"\bsilver\b", SILVER), (r"\b(platinum|palladium)\b", PGM))
+            if re.search(pat, text or "", re.I)}
+    return said.pop() if len(said) == 1 else OTHER_METAL
+
+
+def _split(cls: str, sym: str = "", text: str = "") -> tuple[str, str | None, bool]:
+    """An internal class (an override's metal, "miners" included) -> (card class, its metal or None, a miner)."""
+    if cls.endswith("_miners") and cls[:-7] in METAL_OVER:
+        return "metals", METAL_OVER[cls[:-7]], True
+    if cls in METAL_OVER:
+        return "metals", METAL_OVER[cls], False
+    if cls in ("metals", "miners"):
+        return "metals", metal_of(sym, text), cls == "miners"
+    return cls, None, False
 
 
 def classify(symbol: str | None, description: str | None = "", account_kind: str | None = "",
-             over: dict[str, str] | None = None) -> tuple[str, str | None, bool]:
-    """(class, part of Precious metals or None, assumed) for one position. assumed: nothing about it was recognised
-    and it was put in stocks by default."""
+             over: dict[str, str] | None = None) -> tuple[str, str | None, bool, bool]:
+    """(class, metal or None, miner, assumed) for one position. metal: which of Precious metals' sub-totals it is in;
+    miner: a precious-metal miner; assumed: nothing about it was recognised and it was put in stocks by default."""
     sym, desc = norm(symbol), str(description or "")
     over = {norm(k): v for k, v in (over or {}).items()}
     if sym and sym in over:
-        return (*_split(over[sym]), False)
+        return (*_split(over[sym], sym, desc), False)
     if account_kind == "crypto" and sym:
         if sym in STABLE:
-            return "cash", None, False
-        return COINS.get(sym, "crypto_other"), None, False
+            return "cash", None, False, False
+        return COINS.get(sym, "crypto_other"), None, False, False
     if sym in TICKERS:
-        return (*_split(TICKERS[sym]), False)
+        return (*_split(TICKERS[sym], sym, desc), False)
     if re.fullmatch(r"[A-Z]{3}XX", sym):
-        return "cash", None, False
+        return "cash", None, False, False
     for pat, cls in _DESC:
         if re.search(pat, desc, re.I):
-            return (*_split(cls), False)
+            return (*_split(cls, sym, desc), False)
     if not sym and not desc.strip():
-        return "cash", None, False  # a blank position is the account's cash
-    return "stocks", None, not _EQUITY.search(desc)
+        return "cash", None, False, False  # a blank position is the account's cash
+    return "stocks", None, False, not _EQUITY.search(desc)
 
 
 def coin_class(coin: str) -> str:
@@ -143,23 +169,23 @@ def coin_class(coin: str) -> str:
     return "cash" if c in STABLE else COINS.get(c, "crypto_other")
 
 
-def line_fallback(line: dict, category: str, over: dict[str, str], cash_rows: set[str]) -> tuple[str, str | None]:
+def line_fallback(line: dict, category: str, over: dict[str, str], cash_rows: set[str]) -> tuple[str, str | None, bool]:
     """A balance-sheet line that isn't looked through: the owner's override for its label, else its Assets category's
     nearest class (checking and savings are cash, a brokerage or retirement total is a fund not looked through)."""
     name = line["line"]
     if name in over:
-        return _split(over[name])
+        return _split(over[name], "", name)
     if category in ("checking", "savings"):
-        return "cash", None
+        return "cash", None, False
     if category == "crypto":
         if name in cash_rows:
-            return "cash", None
-        return ("bitcoin" if re.search(r"bitcoin|\bbtc\b", name, re.I) else "crypto_other"), None
+            return "cash", None, False
+        return ("bitcoin" if re.search(r"bitcoin|\bbtc\b", name, re.I) else "crypto_other"), None, False
     if category == "metals":
-        return "metals", PHYSICAL
+        return "metals", metal_of("", name), False
     if category in ("realestate", "vehicles", "other"):
-        return category, None
-    return "unclassified", None
+        return category, None, False
+    return "unclassified", None, False
 
 
 def short_account(name: str | None) -> str:
@@ -172,6 +198,8 @@ def build(lines: list[dict], *, category, source, holdings: dict[str, list[dict]
           crypto_cash_rows: set[str] | frozenset = frozenset(), live_qty: set[str] | frozenset = frozenset(),
           metals: dict[str, dict] | None = None, over: dict[str, str] | None = None) -> dict:
     """The card's data: {"total", "classes": [{key, label, value, live, est, sheet, pct, lines, parts}], "assumed"}.
+    parts (Precious metals): a sub-total per metal, [{label, value, miners?}], its lines carrying "part" (the metal) and
+    "miner"; only when there is more than one metal or any miner, else the class's lines say it all.
 
     lines      networth.py lines (assets only are used); a synced one lists its account ids in "accounts"
     category   line -> its Assets category (server.categorize); source: line -> live / est / sheet
@@ -185,14 +213,15 @@ def build(lines: list[dict], *, category, source, holdings: dict[str, list[dict]
     metals     line label -> valuations detail of that metals line ({"metals": {gold: {value | spot, oz}}})
     Every line's parts are scaled to add up to the line's value, so the classes add up to the Assets total."""
     over = over or {}
-    items: list[dict] = []  # {cls, part, line, value, source, title?, assumed?}
+    items: list[dict] = []  # {cls, part, miner, line, value, source, title?, assumed?}
 
-    def add(parts: list[dict], value: float, src: str, fallback: tuple[str, str | None], label: str):
+    def add(parts: list[dict], value: float, src: str, fallback: tuple[str, str | None, bool], label: str):
         """parts (each with cls, part, line, value) scaled to `value`; none, or nothing to scale = the fallback."""
         parts = [p for p in parts if abs(p["value"]) >= 0.005]
         tot = sum(p["value"] for p in parts)
         if not parts or abs(tot) < 0.005:
-            items.append({"cls": fallback[0], "part": fallback[1], "line": label, "value": value, "source": src})
+            items.append({"cls": fallback[0], "part": fallback[1], "miner": fallback[2], "line": label, "value": value,
+                          "source": src})
             return
         k = value / tot
         for p in parts:
@@ -201,9 +230,9 @@ def build(lines: list[dict], *, category, source, holdings: dict[str, list[dict]
     def positions(rows: list[dict], where: str, kind: str | None) -> list[dict]:
         out = []
         for h in rows:
-            cls, part, assumed = classify(h.get("symbol"), h.get("description"), kind, over)
+            cls, part, miner, assumed = classify(h.get("symbol"), h.get("description"), kind, over)
             sym = norm(h.get("symbol")) or (str(h.get("description") or "").strip()[:24] or "Cash")
-            out.append({"cls": cls, "part": part, "line": f"{sym} · {where}", "value": float(h.get("value") or 0),
+            out.append({"cls": cls, "part": part, "miner": miner, "line": f"{sym} · {where}", "value": float(h.get("value") or 0),
                         "title": str(h.get("description") or ""), **({"assumed": True} if assumed else {})})
         return out
 
@@ -229,7 +258,7 @@ def build(lines: list[dict], *, category, source, holdings: dict[str, list[dict]
                 v = m.get("value")
                 v = float(v) if v is not None else float(m.get("spot") or 0) * float(m.get("oz") or 0)
                 oz = m.get("oz")
-                parts.append({"cls": "metals", "part": PHYSICAL, "value": v,
+                parts.append({"cls": "metals", "part": metal_of("", metal), "miner": False, "value": v,
                               "line": f"Physical {metal}" + (f" ({float(oz):,.4g} oz)" if oz else "")})
             add(parts, value, src, fb, name)
         elif ids and any(holdings.get(a) for a in ids):
@@ -240,7 +269,7 @@ def build(lines: list[dict], *, category, source, holdings: dict[str, list[dict]
                 ps = [p for p in positions(holdings.get(a) or [], where, acct.get("kind")) if abs(p["value"]) >= 0.005]
                 held = sum(p["value"] for p in ps)
                 if not ps:  # an account of the line with no positions: its balance as the line's own class
-                    parts.append({"cls": fb[0], "part": fb[1], "line": where, "value": bal})
+                    parts.append({"cls": fb[0], "part": fb[1], "miner": fb[2], "line": where, "value": bal})
                     continue
                 if bal - held >= 0.5:  # balance not in a listed position: the account's cash
                     ps.append({"cls": "cash", "part": None, "line": f"Cash · {where}", "value": bal - held,
@@ -271,24 +300,30 @@ def build(lines: list[dict], *, category, source, holdings: dict[str, list[dict]
             continue
         merged: dict[tuple, dict] = {}  # the same position named twice (two lots, two feeds) is one line
         for i in mine:
-            m = merged.setdefault((i["line"], i["source"], i["part"]), {
+            m = merged.setdefault((i["line"], i["source"], i.get("part"), bool(i.get("miner"))), {
                 "line": i["line"], "value": 0.0, "source": i["source"],
-                **({"part": i["part"]} if i["part"] else {}), **({"title": i["title"]} if i.get("title") else {}),
+                **({"part": i["part"]} if i.get("part") else {}), **({"miner": True} if i.get("miner") else {}),
+                **({"title": i["title"]} if i.get("title") else {}),
                 **({"assumed": True} if i.get("assumed") else {})})
             m["value"] += i["value"]
-        rows = sorted(merged.values(), key=lambda r: (r.get("part") != PHYSICAL if key == "metals" else 0, -abs(r["value"])))
+        order = {m: n for n, m in enumerate(METALS)}  # metals: by metal, its bars and funds before its miners
+        rows = sorted(merged.values(), key=lambda r: (order.get(r.get("part"), 0), bool(r.get("miner")), -abs(r["value"])))
         c = {"key": key, "label": LABEL[key], "value": 0.0, "live": 0.0, "est": 0.0, "sheet": 0.0, "lines": rows}
         for r in rows:
             c["value"] += r["value"]
             c[r["source"]] = c.get(r["source"], 0.0) + r["value"]
             r["value"] = round(r["value"], 2)
         rows[:] = [r for r in rows if abs(r["value"]) >= 0.5]  # cents left in a closed account say nothing
-        parts = {}
+        parts: dict[str, dict] = {}
         for r in rows:
             if r.get("part"):
-                parts[r["part"]] = parts.get(r["part"], 0.0) + r["value"]
-        if len(parts) > 1:  # the split is only worth a sub-total when there are two sides
-            c["parts"] = [{"label": p, "value": round(v, 2)} for p, v in sorted(parts.items(), key=lambda x: x[0] != PHYSICAL)]
+                p = parts.setdefault(r["part"], {"label": r["part"], "value": 0.0, "miners": 0.0})
+                p["value"] += r["value"]
+                p["miners"] += r["value"] if r.get("miner") else 0.0
+        if len(parts) > 1 or any(r.get("miner") for r in rows):  # one metal and no miners: the lines say it all
+            c["parts"] = [{"label": p["label"], "value": round(p["value"], 2),
+                           **({"miners": round(p["miners"], 2)} if p["miners"] else {})}
+                          for p in sorted(parts.values(), key=lambda p: order[p["label"]])]
         for k in ("value", "live", "est", "sheet"):
             c[k] = round(c[k], 2)
         c["pct"] = round(100 * c["value"] / total, 2) if total else 0

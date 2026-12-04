@@ -1729,7 +1729,7 @@ def test_exposure_regroups_the_same_assets_by_asset_class(dbfile, monkeypatch):
     assert {l["line"] for l in k["bitcoin"]["lines"]} == {"Cold BTC", "BTC · Test ira", "FBTC · Test ira"}
     assert k["cash"]["value"] == 6000.0  # checking 2000 + SPAXX 3000 + USDC 1000
     assert k["metals"]["value"] == 6000.0 and k["metals"]["parts"] == [
-        {"label": "Physical & funds", "value": 5500.0}, {"label": "Miners", "value": 500.0}]
+        {"label": "Gold", "value": 4500.0, "miners": 500.0}, {"label": "Silver", "value": 1500.0}]
     assert k["unclassified"]["lines"] == [{"line": "401k pre-tax", "value": 7000.0, "source": "sheet"}]
     assert "mortgage" not in k and e["assumed"] == []
     # a typed-in line looked through to hand-entered positions (dashboard.exposure_lines)
