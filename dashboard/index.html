@@ -1525,12 +1525,15 @@ function drawDonut(id, slices, total, labels = false) {
   });
 }
 
-// Pointer labels: every slice of at least LBL_MIN of the ring gets a line from its edge to "Name 18%" beside the ring
-// (right half to the right, left half to the left), each label as close to the ring as its height allows. A side's
-// labels are pushed apart top to bottom; when one has no room left its smallest slice goes unlabelled, as do the
+// Pointer labels: every slice of at least LBL_MIN of the ring gets a hairline from just outside its edge, straight out
+// along its radius to an elbow, then level to "Name 18%" in a column beside the ring (right half: the right column,
+// left aligned; left half: the left one, right aligned), the slice's colour in a swatch at the line's end. A side's
+// labels are pushed apart top to bottom, each kept to the heights its slice can reach with a radial stub (from the
+// middle of the slice, at most LBL_STUB out); when they can't all fit, the smallest slice goes unlabelled, as do the
 // slivers under LBL_MIN: the table beside the donut lists every one. The ring takes the height, the sides keep
-// lblSide() for the words; too narrow, no labels. chart.$labels: each label's box in CSS pixels (the tests read it).
-const LBL_MIN = 0.025, LBL_LH = 14, LBL_GAP = 3;
+// lblSide() for the words; too narrow, no labels. chart.$labels: each label's box and its line's three points in CSS
+// pixels (the tests read them).
+const LBL_MIN = 0.025, LBL_LH = 14, LBL_GAP = 3, LBL_COL = 14, LBL_STUB = 36, LBL_SW = 10;
 const lblSide = w => Math.min(130, Math.max(95, w * .3));
 function donutPad(c) {
   const {width: w, height: h} = c, r = Math.max(0, Math.min(h / 2 - 14, w / 2 - 4, Math.max(48, w / 2 - lblSide(w))));
@@ -1550,52 +1553,77 @@ function pointers(slices, total) { return {id: "pointers", afterDatasetsDraw(c) 
   const ctx = c.ctx, {width: w, height: h} = c, arcs = c.getDatasetMeta(0).data, a0 = arcs[0];
   c.$labels = [];
   if (!a0 || !(total > 0) || !w || !h) return;
-  const {x: cx, y: cy, outerRadius: R} = a0, rd = R + 14, ro = R + 8;
-  if (w / 2 - rd - 9 < 40) return;
+  // the lines end at the columns xl and xr; 3px on, a 7px swatch, then the words
+  const {x: cx, y: cy, outerRadius: R} = a0, xr = cx + R + LBL_COL, xl = cx - R - LBL_COL, room = Math.min(w - xr, xl) - 3 - LBL_SW - 1;
+  if (room < 40) return;
   const fam = getComputedStyle(document.body).fontFamily, fn = `11.5px ${fam}`, fp = `600 11.5px ${fam}`, sides = [[], []];
-  // where a label's dot goes: on a circle just outside the ring, at the label box's row nearest the middle
-  const dotX = (l, top = l.top) => { const d = top > cy ? top - cy : top + l.h < cy ? cy - top - l.h : 0;
-    return cx + (l.right ? 1 : -1) * Math.max(12, Math.sqrt(Math.max(0, rd * rd - d * d))); };
-  const room = (l, top) => (l.right ? w - dotX(l, top) : dotX(l, top)) - 9;
+  // an elbow at angle t is rmin to rmax(t) from the middle: a few px out from the ring, and 4px short of the column
+  const rmin = R + 6, r0 = R + 8, rmax = t => Math.min(R + LBL_STUB, (R + LBL_COL - 4) / Math.max(1e-6, Math.abs(Math.cos(t))));
+  // where a slice's label can go on one side of the ring: the angles its stub may take there (in the middle 60% of
+  // the slice, its middle first, then a degree at a time out), the heights they reach, and the height it wants
+  const reach = (arc, m, right) => {
+    const pad = (arc.endAngle - arc.startAngle) * .2;
+    const t0 = Math.max(arc.startAngle + pad, right ? -Math.PI / 2 : Math.PI / 2), t1 = Math.min(arc.endAngle - pad, right ? Math.PI / 2 : 1.5 * Math.PI);
+    if (t1 - t0 < Math.PI / 90) return null;
+    const ts = [Math.max(t0, Math.min(t1, m)), t1]; for (let t = t0; t < t1; t += Math.PI / 180) ts.push(t);
+    ts.sort((p, q) => Math.abs(p - m) - Math.abs(q - m));
+    const ys = ts.flatMap(t => [cy + rmin * Math.sin(t), cy + rmax(t) * Math.sin(t)]), lo = Math.min(...ys), hi = Math.max(...ys);
+    return {right, ts, lo, hi, y0: Math.max(lo, Math.min(hi, cy + Math.sin(m) * r0)) - LBL_LH / 2};  // y0, top: the box's top; the line meets its first row
+  };
   slices.forEach((s, i) => {
     const share = s.value / total, arc = arcs[i];
     if (share < LBL_MIN || !arc) return;
-    const m = (arc.startAngle + arc.endAngle) / 2, a = Math.atan2(Math.sin(m), Math.cos(m)), right = Math.cos(a) >= 0;
-    const p = `${(100 * share).toFixed(share < .1 ? 1 : 0)}%`, lines = lblLines(ctx, s.label, p, w / 2 - rd - 9, fn, fp);
-    sides[+right].push({i, a: right || a >= 0 ? a : a + 2 * Math.PI, share, right, p, lines, h: lines.length * LBL_LH, y0: cy + Math.sin(a) * rd - LBL_LH / 2});
+    const m = (arc.startAngle + arc.endAngle) / 2, right = Math.cos(m) >= 0;
+    const p = `${(100 * share).toFixed(share < .1 ? 1 : 0)}%`, lines = lblLines(ctx, s.label, p, room, fn, fp);
+    const g = reach(arc, m, right), alt = reach(arc, m, !right);  // g: where it goes; alt: the other side, if the slice reaches it
+    if (g || alt) sides[+(g ?? alt).right].push({i, share, p, lines, h: lines.length * LBL_LH, g: g ?? alt, alt: g && alt});
   });
-  for (const side of sides) for (;;) {  // top to bottom from where each wants to be, then back up from the bottom edge
-    side.sort((p, q) => p.y0 - q.y0);
-    let y = 1; for (const l of side) { l.top = Math.max(l.y0, y); y = l.top + l.h + LBL_GAP; }
-    let lim = h - 1; for (const l of [...side].reverse()) { l.top = Math.min(l.top, lim - l.h); lim = l.top - LBL_GAP; }
-    if (!side.length || side[0].top >= 1) break;
-    side.splice(side.indexOf(side.reduce((m, l) => l.share < m.share ? l : m)), 1);  // no room: the smallest goes unlabelled
+  const place = side => {  // top to bottom from where each wants to be, then back up from the bottom edge, till they settle
+    side.sort((p, q) => p.g.y0 - q.g.y0);
+    for (let k = 0; k < 4; k++) {
+      let y = 1; for (const l of side) { l.top = Math.max(k ? l.top : l.g.y0, y, l.g.lo - LBL_LH / 2); y = l.top + l.h + LBL_GAP; }
+      let lim = h - 1; for (const l of [...side].reverse()) { l.top = Math.min(l.top, lim - l.h, l.g.hi - LBL_LH / 2); lim = l.top - LBL_GAP; }
+    }
+    return side.every(l => l.top >= .99 && l.top + LBL_LH / 2 >= l.g.lo - .5);
+  };
+  for (const k of [0, 1]) while (!place(sides[k])) {
+    // no room: a slice over the top or bottom of the ring may cross to the other side, else the smallest goes unlabelled
+    const side = sides[k], other = sides[1 - k], swap = l => { [l.g, l.alt] = [l.alt, l.g]; };
+    const mv = side.filter(l => l.alt).sort((p, q) => p.share - q.share).find(l => {
+      swap(l); other.push(l);
+      if (place(other)) return l.alt = null, true;
+      other.splice(other.indexOf(l), 1); swap(l); place(other);
+      return false;
+    });
+    side.splice(side.indexOf(mv ?? side.reduce((m, l) => l.share < m.share ? l : m)), 1);
   }
   ctx.save();
-  ctx.textBaseline = "middle"; ctx.lineWidth = 1;
-  const tx = css("--text-2"), tb = css("--text");
+  ctx.textBaseline = "middle"; ctx.lineWidth = 1; ctx.lineJoin = "round";
+  const tx = css("--text-2"), tb = css("--text"), ln = css("--muted");
   for (const l of sides.flat()) {
-    l.lines = lblLines(ctx, slices[l.i].label, l.p, room(l), fn, fp);  // closer to the ring there's more room: fewer lines
-    l.h = l.lines.length * LBL_LH;
-    const col = slices[l.i].color, yl = l.top + LBL_LH / 2, xd = dotX(l), x0 = cx + Math.cos(l.a) * (R + 3), y0 = cy + Math.sin(l.a) * (R + 3);
-    // straight from the slice to the dot, unless that line would cross the ring: then round it, then across
-    const dx = xd - x0, dy = yl - y0, t = Math.max(0, Math.min(1, ((cx - x0) * dx + (cy - y0) * dy) / (dx * dx + dy * dy || 1)));
-    ctx.beginPath(); ctx.moveTo(x0, y0);
-    if (Math.hypot(x0 + t * dx - cx, y0 + t * dy - cy) < R + 2) {
-      const u = Math.asin(Math.max(-1, Math.min(1, (yl - cy) / ro))), a2 = l.right ? u : Math.PI - u;
-      ctx.arc(cx, cy, ro, l.a, a2, a2 < l.a);
+    const y = l.top + LBL_LH / 2, d = y - cy, rAt = t => Math.min(rmax(t), Math.max(rmin, d / Math.sin(t) || rmin));
+    // the stub: at the angle nearest the slice's middle that reaches this height; between two whole degrees, the
+    // nearest one turned until it does
+    let t = l.g.ts.find(t => { const r = d / Math.sin(t); return r >= rmin && r <= rmax(t); });
+    if (t === undefined) {
+      const off = t => Math.abs(cy + rAt(t) * Math.sin(t) - y), u = Math.asin(Math.max(-1, Math.min(1, d / rAt(l.g.ts.reduce((p, q) => off(q) < off(p) ? q : p)))));
+      t = l.g.right ? u : Math.PI - u;
     }
-    ctx.lineTo(xd, yl); ctx.strokeStyle = col; ctx.stroke();
-    ctx.beginPath(); ctx.arc(xd, yl, 2.5, 0, 2 * Math.PI); ctx.fillStyle = col; ctx.fill();
-    let bx0 = Infinity, bx1 = -Infinity;
+    const r = rAt(t), xc = l.g.right ? xr : xl, yl = Math.round(y - .5) + .5;  // on a pixel row: a crisp hairline
+    const pts = [[cx + Math.cos(t) * (R + 3), cy + Math.sin(t) * (R + 3)], [cx + Math.cos(t) * r, yl], [xc, yl]];
+    ctx.beginPath(); pts.forEach(([x, y], k) => k ? ctx.lineTo(x, y) : ctx.moveTo(x, y));
+    ctx.globalAlpha = .6; ctx.strokeStyle = ln; ctx.stroke(); ctx.globalAlpha = 1;
+    ctx.beginPath(); ctx.roundRect(l.g.right ? xc + 3 : xc - 10, y - 3.5, 7, 7, 1.5); ctx.fillStyle = slices[l.i].color; ctx.fill();
+    let bx0 = l.g.right ? xc + 3 : xc - 10, bx1 = l.g.right ? xc + 10 : xc - 3;
     l.lines.forEach(([n, q], k) => {
       ctx.font = fn; const wn = ctx.measureText(n).width; ctx.font = fp; const wq = q ? ctx.measureText(q).width : 0, sp = n && q ? 4 : 0;
-      const x = l.right ? xd + 7 : xd - 7 - wn - sp - wq, y = l.top + LBL_LH * (k + .5);
-      ctx.font = fn; ctx.fillStyle = tx; ctx.fillText(n, x, y);
-      ctx.font = fp; ctx.fillStyle = tb; if (q) ctx.fillText(q, x + wn + sp, y);
+      const x = l.g.right ? xc + 3 + LBL_SW : xc - 3 - LBL_SW - wn - sp - wq, yr = l.top + LBL_LH * (k + .5);
+      ctx.font = fn; ctx.fillStyle = tx; ctx.fillText(n, x, yr);
+      ctx.font = fp; ctx.fillStyle = tb; if (q) ctx.fillText(q, x + wn + sp, yr);
       bx0 = Math.min(bx0, x); bx1 = Math.max(bx1, x + wn + sp + wq);
     });
-    c.$labels.push({label: slices[l.i].label, text: l.lines.map(([n, q]) => [n, q].filter(Boolean).join(" ")).join(" "), x: bx0, y: l.top, w: bx1 - bx0, h: l.h});
+    c.$labels.push({label: slices[l.i].label, text: l.lines.map(([n, q]) => [n, q].filter(Boolean).join(" ")).join(" "), x: bx0, y: l.top, w: bx1 - bx0, h: l.h,
+      line: pts, right: l.g.right, slice: [arcs[l.i].startAngle, arcs[l.i].endAngle]});
   }
   ctx.restore();
   const cv = c.canvas, base = cv.dataset.al ??= cv.getAttribute("aria-label") || "", al = c.$labels.length ? `${base}: ${c.$labels.map(b => b.text).join(", ")}` : base;

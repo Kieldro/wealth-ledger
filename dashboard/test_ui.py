@@ -15,6 +15,7 @@ and the page's own clocks (the 20-second give-up, the 2-second sync poll) are mo
 import base64
 import fcntl
 import hashlib
+import math
 import os
 import re
 import shutil
@@ -587,10 +588,57 @@ def test_asset_classes_keep_their_colours_in_every_theme(desk):
 
 
 def pointer_labels(page, cid: str) -> dict:
-    """The donut's pointer labels as drawn (chart.$labels, CSS pixels), the canvas size and each slice's share."""
+    """The donut's pointer labels as drawn (chart.$labels, CSS pixels), the canvas size, the ring's middle and outer
+    radius, and each slice's share."""
     return page.evaluate("""id => { const c = Chart.getChart(id), d = c.data.datasets[0].data, t = d.reduce((a, v) => a + v, 0);
-        return {labels: c.$labels || [], w: c.width, h: c.height, aria: c.canvas.getAttribute('aria-label'),
+        const a = c.getDatasetMeta(0).data[0];
+        return {labels: c.$labels || [], w: c.width, h: c.height, aria: c.canvas.getAttribute('aria-label'), ring: [a.x, a.y, a.outerRadius],
             shares: Object.fromEntries(c.data.labels.map((l, i) => [l, d[i] / t]))}; }""", cid)
+
+
+def crosses(p, q, r, s) -> bool:
+    """Segments pq and rs cross (touching ends don't count)."""
+    def side(a, b, c):
+        return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+    d1, d2, d3, d4 = side(r, s, p), side(r, s, q), side(p, q, r), side(p, q, s)
+    return d1 * d2 < -1e-6 and d3 * d4 < -1e-6
+
+
+def nearest(p, q, c) -> float:
+    """How close segment pq comes to point c."""
+    dx, dy = q[0] - p[0], q[1] - p[1]
+    t = max(0, min(1, ((c[0] - p[0]) * dx + (c[1] - p[1]) * dy) / (dx * dx + dy * dy or 1)))
+    return math.hypot(p[0] + t * dx - c[0], p[1] + t * dy - c[1])
+
+
+def lines_are_tidy(p: dict):
+    """Each label's line: a radial stub from just outside its own slice to an elbow, then level to its side's column,
+    meeting the label's first row; the labels left aligned on the right of that column, right aligned on the left of
+    the left one. No line comes inside the ring or crosses another."""
+    cx, cy, rr = p["ring"]
+    cols = {True: set(), False: set()}
+    edges = {True: set(), False: set()}
+    for b in p["labels"]:
+        (x0, y0), (x1, y1), (x2, y2) = b["line"]
+        d0 = math.hypot(x0 - cx, y0 - cy)
+        assert rr < d0 <= rr + 5, (b, p["ring"])  # starts a few px off the ring
+        assert math.hypot(x1 - cx, y1 - cy) > d0 + 2, b  # out to the elbow...
+        assert abs((x0 - cx) * (y1 - cy) - (y0 - cy) * (x1 - cx)) / d0 < 0.6, b  # ...along the slice's radius
+        a = math.atan2(y0 - cy, x0 - cx)
+        a += 2 * math.pi if a < -math.pi / 2 else 0  # Chart.js's angles run from -pi/2 (the top) clockwise to 3pi/2
+        assert b["slice"][0] < a < b["slice"][1], b  # from its own slice
+        assert y1 == y2 and (x2 > x1 if b["right"] else x2 < x1), b  # then level, outward
+        assert b["y"] <= y2 <= b["y"] + 14, b  # to the label's first row
+        assert (b["x"] > x2 > cx + rr) if b["right"] else (b["x"] + b["w"] < x2 < cx - rr), b  # beside the column, off the ring
+        cols[b["right"]].add(round(x2, 1))
+        edges[b["right"]].add(round(b["x"] if b["right"] else b["x"] + b["w"], 1))
+        for s in zip(b["line"], b["line"][1:]):
+            assert nearest(*s, (cx, cy)) > rr, (b, p["ring"])
+    assert all(len(v) <= 1 for v in (*cols.values(), *edges.values())), (cols, edges)  # one column a side, labels aligned on it
+    segs = [(i, s) for i, b in enumerate(p["labels"]) for s in zip(b["line"], b["line"][1:])]
+    for i, s in segs:
+        for j, t in segs:
+            assert i >= j or not crosses(*s, *t), (p["labels"][i], p["labels"][j])
 
 
 def labels_read_well(page, cid: str):
@@ -607,6 +655,7 @@ def labels_read_well(page, cid: str):
             apart = a["x"] + a["w"] <= b["x"] or b["x"] + b["w"] <= a["x"] or a["y"] + a["h"] <= b["y"] or b["y"] + b["h"] <= a["y"]
             assert apart, (a, b)
     assert all(b["text"] in p["aria"] for b in p["labels"]), p["aria"]  # a screen reader hears them too
+    lines_are_tidy(p)
     return p
 
 
@@ -637,6 +686,37 @@ def test_donuts_point_to_their_slices(full, open_page, on_phone):
     page.wait_for_function("() => Chart.getChart('donut').tooltip.opacity === 1")
     fits_the_screen(page)
 
+
+
+CROWDED = (  # shares in percent, drawn clockwise from the top
+    [1.9, 1.0, 44.2, 1.1, 5.1, 0.3, 2.5, 2.3, 41.6],  # a slice over the bottom of the ring next to a small one
+    [7.2, 27.8, 28.8, 2.1, 6.1, 0.9, 3.0, 7.6, 5.4, 5.7, 5.5],  # a row of mid-sized slices up the left
+    [4.6, 6.4, 2.6, 4.6, 7.7, 60.2, 3.2, 3.7, 4.4, 2.7],  # many small ones around a big one
+)
+
+
+@pytest.mark.parametrize("on_phone", [False, True], ids=["desktop", "phone"])
+def test_crowded_donut_labels_stay_tidy(full, open_page, on_phone):
+    """Many slices: the labels still never overlap or leave the canvas, no line crosses another or the ring, and when
+    they can't all fit only slices under 5% go unlabelled; a slice over the bottom of the ring takes the emptier side."""
+    page = open_page(full, phone=on_phone)
+    all_loaded(page)
+    if on_phone:
+        page.locator("#expcard > .sechd").click()
+    page.locator("#expdonut").scroll_into_view_if_needed()
+    for k, shares in enumerate(CROWDED):
+        slices = [{"label": f"Class {chr(65 + i)}", "value": v, "color": "#888"} for i, v in enumerate(shares)]
+        page.evaluate("s => drawDonut('expdonut', s, s.reduce((a, x) => a + x.value, 0), true)", slices)
+        p = pointer_labels(page, "expdonut")
+        lines_are_tidy(p)
+        for i, a in enumerate(p["labels"]):
+            assert a["x"] >= 0 and a["y"] >= 0 and a["x"] + a["w"] <= p["w"] and a["y"] + a["h"] <= p["h"], (a, p["w"], p["h"])
+            for b in p["labels"][i + 1:]:
+                assert a["x"] + a["w"] <= b["x"] or b["x"] + b["w"] <= a["x"] or a["y"] + a["h"] <= b["y"] or b["y"] + b["h"] <= a["y"], (a, b)
+        shown = {b["label"] for b in p["labels"]}
+        assert {l for l, s in p["shares"].items() if s >= 0.05} <= shown <= {l for l, s in p["shares"].items() if s >= 0.025}, (shown, p["shares"])
+        if k == 0:
+            assert "Class E" in shown and "Class G" in shown, shown  # Bitcoin-sized over the bottom crossed to the right
 
 def test_desktop_fits_and_controls_are_reachable(desk):
     fits_the_screen(desk)
