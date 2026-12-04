@@ -23,6 +23,12 @@
   --pos: #4cc77f; --neg: #f07068; --warn-bg: #3a2e10; --warn: #f2c35b;
   --s1: #3987e5; --s2: #d95926; --s3: #199e70; --s4: #c98500; --s5: #d55181; --s6: #008300; --s7: #9085e9; --s8: #e66767; --s9: #2bb3c0;
   --liab: #77766f; --grid: #2a2a28;
+  /* asset classes (Assets and Exposure donuts, the asset bar, their tables): one meaning each, the same in every theme,
+     so cash is green and bitcoin is bitcoin orange whatever the accent */
+  --c-cash: #3fb35c; --c-savings: #16a5a5; --c-stocks: #42aee8; --c-retirement: #4f6fe0; --c-bonds: #8d9cad;
+  --c-btc: #f7931a; --c-eth: #627eea; --c-sol: #9945ff; --c-xmr: #d23c2d; --c-crypto: #f6c99a;
+  --c-gold: #d4af37; --c-copper: #b8703a; --c-uranium: #b4d335; --c-realestate: #8c6a58; --c-vehicles: #a184b8;
+  --c-other: #b5b4ac; --c-unclassified: #7a7973;
 }
 :root[data-theme="rose"] {
   --bg: #151012; --surface: #1f1719; --surface-2: #2a2023; --border: #3b2c31; --line: #2c2125;
@@ -314,8 +320,6 @@ td.neg { color: var(--neg); font-weight: 600; }
 .alloc { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 16px; align-items: start; }
 .donut { position: relative; width: 200px; height: 200px; }
 .donut canvas { max-width: 100%; max-height: 100%; }
-.donut .c { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; pointer-events: none; }
-.donut .c b { font-size: 18px; font-variant-numeric: tabular-nums; }
 /* a donut with pointer labels: wider than the ring, which takes what the labels leave (drawDonut's pointers) */
 .alloc.lbl { grid-template-columns: clamp(280px, 44%, 440px) minmax(0, 1fr); }
 .alloc.lbl .donut { width: 100%; height: 220px; }
@@ -617,7 +621,7 @@ if ("serviceWorker" in navigator) addEventListener("load", function () { navigat
       <div class="hd"><h2>Assets</h2><span class="note">tap a row for its line items</span></div>
       <p class="sub sheetnote">Every balance-sheet line, grouped. <span class="badge b-live">live</span> = synced from the bank, or read today straight from an exchange or blockchain; <span class="badge b-est">est</span> = modelled or priced from typed-in amounts (metals at spot, home/car estimates, crypto when any amount comes from the sheet), or a reading from an earlier day; <span class="badge b-sheet">sheet</span> = as of the last manual update.</p>
       <div class="alloc lbl">
-        <div class="donut"><canvas id="donut" aria-label="Asset allocation donut" role="img"></canvas><div class="c"><span class="note">assets</span><b id="donutc">—</b></div></div>
+        <div class="donut"><canvas id="donut" aria-label="Asset allocation donut" role="img"></canvas></div>
         <div class="tw"><table id="cats"></table></div>
       </div>
     </section>
@@ -626,7 +630,7 @@ if ("serviceWorker" in navigator) addEventListener("load", function () { navigat
       <div class="hd"><h2>Exposure by asset class</h2><span class="note">tap a row for where it comes from</span></div>
       <p class="sub">The same assets, grouped by what they hold rather than where: funds are looked through to the asset (a bitcoin ETF counts as Bitcoin next to the coins in wallets, a silver trust as Precious metals next to the bars), and the crypto and metals totals are split by coin and metal. A balance with no holdings to look through stays one line, under the class its account implies.</p>
       <div class="alloc lbl">
-        <div class="donut"><canvas id="expdonut" aria-label="Exposure by asset class donut" role="img"></canvas><div class="c"><span class="note">assets</span><b id="expdonutc">—</b></div></div>
+        <div class="donut"><canvas id="expdonut" aria-label="Exposure by asset class donut" role="img"></canvas></div>
         <div class="tw"><table id="expcats"></table></div>
       </div>
       <p class="note" id="expnote" style="margin:8px 0 0"></p>
@@ -648,7 +652,7 @@ if ("serviceWorker" in navigator) addEventListener("load", function () { navigat
     <section class="card span-5" id="liabcard" data-nav="Liabilities">
       <div class="hd"><h2>Liabilities</h2><span class="note">tap a row for its line items</span></div>
       <div class="alloc">
-        <div class="donut"><canvas id="liabdonut" aria-label="Liabilities donut" role="img"></canvas><div class="c"><span class="note">owed</span><b id="liabdonutc">—</b></div></div>
+        <div class="donut"><canvas id="liabdonut" aria-label="Liabilities donut" role="img"></canvas></div>
         <div class="tw"><table id="liabcats"></table></div>
       </div>
     </section>
@@ -1057,7 +1061,8 @@ async function checkSync() {
     if (st.running) followSync(st.elapsed_s, "A sync is already running · this page will update when it finishes");
   } catch (e) { console.error("sync", e); }
 }
-const CAT_COLOR = {checking: "--s1", savings: "--s9", retirement: "--s2", taxable: "--s3", crypto: "--s4", metals: "--s5", realestate: "--s6", vehicles: "--s7", other: "--s8"};
+const CAT_COLOR = {checking: "--c-cash", savings: "--c-savings", retirement: "--c-retirement", taxable: "--c-stocks", crypto: "--c-btc",
+  metals: "--c-gold", realestate: "--c-realestate", vehicles: "--c-vehicles", other: "--c-other"};
 const charts = {};
 const KIND_LABEL = {hsa: "HSA", loan: "Loans", credit: "Credit cards", checking: "Checking", savings: "Savings", investment: "Taxable investment",
   retirement: "Retirement", crypto: "Crypto exchange", custodial: "Custodial", unclassified: "Unclassified"};
@@ -1352,8 +1357,7 @@ function renderSummary(s) {
   if ($("fetched")) $("fetched").textContent = s.networth_fetched ? "sheet read " + fmtTime(s.networth_fetched) : "sheet not read yet";
   renderNW(s);
   if (s.net_worth == null) {  // no balance sheet at all (the warning above says why): say so rather than leave blanks
-    $("assets").textContent = $("liabs").textContent = $("donutc").textContent = $("liabdonutc").textContent = "unavailable";
-    $("expdonutc").textContent = "unavailable";
+    $("assets").textContent = $("liabs").textContent = "unavailable";
     for (const id of ["cats", "liabcats", "expcats"]) if (!$(id).rows.length) $(id).innerHTML = '<tr><td class="note">Unavailable until the balance sheet can be read.</td></tr>';
     return;
   }
@@ -1391,10 +1395,8 @@ function renderSummary(s) {
   const liabCats = cats.filter(c => c.type === "liability"), slices = liabSlices(liabCats);
   catTable("liabcats", liabCats, "Total owed", null, Object.fromEntries(slices.map(x => [x.line, x.color])));
   kf("liabcard", s.liabilities ? `${compact(s.liabilities)} owed` : "");
-  $("donutc").textContent = compact(assetTotal);
   drawDonut("donut", cats.filter(c => c.type === "asset" && c.value > 0).map(c => ({label: c.label, value: c.value, color: css(CAT_COLOR[c.key])})), assetTotal, true);
   const owedTotal = slices.reduce((a, x) => a + x.value, 0);
-  $("liabdonutc").textContent = compact(owedTotal);
   // the mortgage is most of the debt: every other slice is drawn at least MIN_SLICE of the ring so it can be seen and
   // hovered; the tooltip and the table keep the real amounts
   drawDonut("liabdonut", slices.map(x => ({...x, color: css(x.color), shown: Math.max(x.value, MIN_SLICE * owedTotal)})), owedTotal);
@@ -1466,28 +1468,18 @@ function catTable(id, list, totalLabel, assetTotal, lineColor = {}) {
 }
 // Exposure: the same assets by asset class (server: insights/exposure.py), the Assets card's donut and table. Each
 // class's rows say where its money is ("FBTC · Roth IRA", "Cold Wallet BTC"); Precious metals adds a sub-total per
-// metal (gold, silver, platinum & palladium), its miners marked and summed in the sub-total's note. Colours are the theme's series colours, some mixed for the classes
-// the Assets card has no colour of its own for.
-const EXP_COLOR = {stocks: ["--s3"], bonds: ["--s1"], cash: ["--s9"], bitcoin: ["--s4"], ethereum: ["--s7", "--s1", .5],
-  solana: ["--s7", "--s9", .5], monero: ["--s2"], crypto_other: ["--s4", "--surface", .5], metals: ["--s5"],
-  mining: ["--s2", "--muted", .5], uranium: ["--s6", "--s4", .5], realestate: ["--s6"], vehicles: ["--s7"], other: ["--s8"],
-  unclassified: ["--muted"]};
-function rgbOf(c) {
-  const e = document.createElement("i"); e.style.color = c; document.body.append(e);
-  const v = (getComputedStyle(e).color.match(/[\d.]+/g) || [0, 0, 0]).map(Number); e.remove();
-  return v;
-}
-function expColor(key) {
-  const [a, b, w] = EXP_COLOR[key] || ["--muted"];
-  if (!b) return css(a);
-  const x = rgbOf(css(a)), y = rgbOf(css(b));
-  return `rgb(${[0, 1, 2].map(i => Math.round(x[i] * w + y[i] * (1 - w))).join(", ")})`;
-}
+// metal (gold, silver, platinum & palladium), its miners marked and summed in the sub-total's note. Colours are the
+// asset-class tokens (--c-*, the same in every theme), shared with the Assets card: cash green, bitcoin orange, gold gold,
+// each coin its brand colour (Monero rust, kept clear of bitcoin's orange), copper for the miners.
+const EXP_COLOR = {stocks: "--c-stocks", bonds: "--c-bonds", cash: "--c-cash", bitcoin: "--c-btc", ethereum: "--c-eth",
+  solana: "--c-sol", monero: "--c-xmr", crypto_other: "--c-crypto", metals: "--c-gold", mining: "--c-copper",
+  uranium: "--c-uranium", realestate: "--c-realestate", vehicles: "--c-vehicles", other: "--c-other", unclassified: "--c-unclassified"};
+const expColor = key => css(EXP_COLOR[key] || "--c-unclassified");
 function renderExposure(e) {
   const t = $("expcats");
   if (!e || !e.classes) {
     t.innerHTML = '<tr><td class="note">Unavailable: the asset classes could not be worked out this time (see the server log).</td></tr>';
-    $("expdonutc").textContent = "—"; $("expnote").textContent = ""; kf("expcard", ""); charts.expdonut?.destroy(); delete charts.expdonut;
+    $("expnote").textContent = ""; kf("expcard", ""); charts.expdonut?.destroy(); delete charts.expdonut;
     return;
   }
   const total = e.total, color = Object.fromEntries(e.classes.map(c => [c.key, expColor(c.key)]));
@@ -1512,7 +1504,6 @@ function renderExposure(e) {
     };
     tr.onkeydown = ev => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); tr.onclick(); } };
   });
-  $("expdonutc").textContent = compact(total);
   drawDonut("expdonut", e.classes.filter(c => c.value > 0).map(c => ({label: c.label, value: c.value, color: color[c.key]})), total, true);
   const top = e.classes.find(c => c.value > 0);
   kf("expcard", top ? `${esc(top.label)} ${pct(top.value)}` : "");

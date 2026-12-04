@@ -479,7 +479,6 @@ def test_assets_and_liabilities_tiles_say_whats_behind_the_number(desk):
     expect(desk.locator("#cardline")).to_have_text(re.compile(r"^Cards \$[\d.,]+k? · \d+(\.\d)?% of limits$"))
     expect(desk.locator("#cardline .meter i")).to_have_count(1)
     expect(desk.locator("#liabchg")).to_have_text(re.compile(r"^30d [+−]\$[\d,]+( partial)?\d+\.\d% of assets$"))
-    expect(desk.locator("#liabdonutc")).to_have_text(re.compile(r"^\$[\d.]+k$"))
     slices = desk.evaluate("""() => { const c = Chart.getChart('liabdonut'), d = c.data.datasets[0];
         return d.data.map((v, i) => [c.data.labels[i], v, d.backgroundColor[i]]); }""")
     total = sum(v for _, v, _ in slices)
@@ -509,7 +508,6 @@ def test_exposure_regroups_the_assets_by_asset_class(desk):
     assert got == {k: f"${v:,.0f}" for k, v in EXPOSURE.items()}, got
     assert [r.split("\t")[0].strip() for r in rows.all_inner_texts()][:2] == ["Real estate", "Stocks & equity funds"]  # largest first
     expect(desk.locator("#expcats tr.total")).to_contain_text(ASSETS)
-    expect(desk.locator("#expdonutc")).to_have_text(desk.locator("#donutc").inner_text())
     expect(desk.locator("#kf-expcard")).to_have_text(re.compile(r"^Real estate \d+\.\d%$"))
     btc = desk.locator('#expcats tr.cat[data-k="bitcoin"]')
     subs = desk.locator('#expcats tr.sub[data-p="bitcoin"]')
@@ -546,6 +544,46 @@ def test_exposure_on_a_phone(phone):
     expect(phone.locator('#expcats tr.sub[data-p="cash"]').first).to_be_visible()
     expect(phone.locator('#expcats tr.sub[data-p="cash"]', has_text="SPAXX · Individual Brokerage")).to_be_visible()
     fits_the_screen(phone)
+
+
+# each asset class's colour, the same in every theme: cash green, bitcoin orange, gold gold, ...
+ASSET_COLOURS = {"checking": "#3fb35c", "savings": "#16a5a5", "retirement": "#4f6fe0", "taxable": "#42aee8",
+                 "crypto": "#f7931a", "metals": "#d4af37", "realestate": "#8c6a58", "vehicles": "#a184b8", "other": "#b5b4ac"}
+EXPOSURE_COLOURS = {"stocks": "#42aee8", "bonds": "#8d9cad", "cash": "#3fb35c", "bitcoin": "#f7931a", "ethereum": "#627eea",
+                    "solana": "#9945ff", "monero": "#d23c2d", "crypto_other": "#f6c99a", "metals": "#d4af37",
+                    "mining": "#b8703a", "uranium": "#b4d335", "realestate": "#8c6a58", "vehicles": "#a184b8",
+                    "other": "#b5b4ac", "unclassified": "#7a7973"}
+
+
+def rgb(hex_: str) -> str:
+    return "rgb({}, {}, {})".format(*(int(hex_[i:i + 2], 16) for i in (1, 3, 5)))
+
+
+def test_asset_classes_keep_their_colours_in_every_theme(desk):
+    """Assets (donut, bar, table) and Exposure (donut, table) colour each class by what it is, not by the theme; the
+    rings are empty in the middle (each table's total row has the total)."""
+    all_loaded(desk)
+    assert len(set(EXPOSURE_COLOURS.values()) - {ASSET_COLOURS["taxable"]}) == len(EXPOSURE_COLOURS) - 1  # all distinct
+    js = """([id, table]) => { const c = Chart.getChart(id), d = c.data.datasets[0];
+        const sw = [...document.querySelectorAll(`#${table} tr.cat`)].filter(tr => +tr.cells[1].textContent.replace(/[^\\d.-]/g, '') > 0)
+            .map(tr => [tr.dataset.k, getComputedStyle(tr.querySelector('.sw')).backgroundColor]);
+        return {slices: c.data.labels.map((l, i) => d.backgroundColor[i]), swatches: sw}; }"""
+    for theme in ("graphite", "rose", "amethyst", "plum", "sage"):
+        if theme != "graphite":
+            desk.locator("#themepick summary").click()
+            desk.locator(f'#themes button[data-t="{theme}"]').click()
+            expect(desk.locator("html")).to_have_attribute("data-theme", theme)
+        for cid, table, want in (("donut", "cats", ASSET_COLOURS), ("expdonut", "expcats", EXPOSURE_COLOURS)):
+            got = desk.evaluate(js, [cid, table])
+            assert got["swatches"] and all(c == rgb(want[k]) for k, c in got["swatches"]), (theme, table, got)
+            assert [s.lower() for s in got["slices"]] == [want[k] for k, _ in got["swatches"]], (theme, cid, got)
+        bar = desk.evaluate("() => [...document.querySelectorAll('#assetbar span')].map(s => getComputedStyle(s).backgroundColor)")
+        assert bar == [c for _, c in desk.evaluate(js, ["donut", "cats"])["swatches"]], bar
+    keys = {k for k, _ in desk.evaluate(js, ["expdonut", "expcats"])["swatches"]}
+    assert {"cash", "bitcoin", "metals"} <= keys, keys  # the fixture has the classes this is about
+    for cid in ("donut", "expdonut", "liabdonut"):
+        donut = desk.locator(f".donut:has(#{cid})")
+        assert donut.evaluate("el => el.children.length") == 1 and donut.inner_text().strip() == "", cid  # just the ring
 
 
 def pointer_labels(page, cid: str) -> dict:
