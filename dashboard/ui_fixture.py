@@ -46,6 +46,9 @@ ACCOUNTS = [
     ("inh", "Example Inherited IRA - BDA (5555)", "Example Brokerage", "retirement", 118000.0),
     ("mort", "MORTGAGE LOAN (6666)", "Example Lender", "loan", -212000.0),
 ]
+# an exchange's crypto wallet as SimpleFIN syncs it, its feed days behind; the Accounts card leaves it out and shows
+# the exchange from the crypto valuation's API read instead (counted nowhere, so no total below includes it)
+EXCHANGE_FEED = ("xch", "Example Coin Wallet", "Kraken", "crypto", 250.0)
 # account id -> (symbol, description, shares, price); each account's positions add up to its balance
 HOLDINGS = {
     "brk": [("VTI", "Total Market Fund", 200, 300.0), ("FBTC", "Bitcoin Fund", 100, 90.0), ("SPAXX", "Money Market", 15000, 1.0)],
@@ -143,6 +146,10 @@ def build_ledger(path: str, sheet: bool, today: date | None = None) -> None:
         for sym, desc, shares, price in HOLDINGS.get(aid, []):
             db.execute(ctdb.UPSERT_HOLDING, (today.isoformat(), "simplefin", aid, name, inst, sym, sym, desc,
                                              str(shares), str(price), str(shares * price), "0", "USD"))
+    aid, name, inst, kind, base = EXCHANGE_FEED
+    db.execute("INSERT OR REPLACE INTO account_kind VALUES (?,?,NULL)", (aid, kind))
+    db.execute(ctdb.UPSERT_BALANCE, (today.isoformat(), "simplefin", aid, name, inst, str(base), None, "USD",
+                                     (today - timedelta(days=10)).isoformat()))
     names = {a[0]: (a[1], a[2]) for a in ACCOUNTS}
     n = 0
 

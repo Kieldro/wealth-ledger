@@ -665,7 +665,7 @@ if ("serviceWorker" in navigator) addEventListener("load", function () { navigat
 
     <section class="card span-6" id="acctscard" data-nav="Accounts">
       <div class="hd"><h2>Accounts</h2><span class="hdr"><span class="seg" id="acct-seg" role="group" aria-label="Period for trend lines and change"></span><label class="toggle"><input type="checkbox" id="showzero"> show zero balances</label></span></div>
-      <p class="sub">Synced accounts only (latest snapshot). Click an account to see all its transactions. Custodial accounts are shown but not counted in net worth. Crypto exchange wallets are counted once, inside the Crypto total (priced live), not as separate lines.</p>
+      <p class="sub">Synced accounts only (latest snapshot). Click an account to see all its transactions. Custodial accounts are shown but not counted in net worth. Each crypto exchange is one row, read live through its API as in the Crypto card (click one to open it), and counted once, inside the Crypto total, not as a separate line.</p>
       <div class="acctsum" id="acctsum"></div>
       <div class="tw"><table id="accts"></table></div>
     </section>
@@ -2097,7 +2097,8 @@ function renderAccounts(a) {
     const tot = rs.reduce((x, r) => x + r.balance, 0);
     const tag = k === "crypto" ? ' <span class="badge b-muted">in Crypto total</span>' : (!rs[0].counted ? ' <span class="badge b-muted">not counted</span>' : "");
     h += `<tr class="group"><td>${esc(KIND_LABEL[k] || k)}${tag}</td><td class="hide-sm"></td><td></td><td class="r">${f0(tot)}<div class="chg">${chg(rs.reduce((x, r) => x + start(r), 0), tot)}</div></td><td class="hide-sm"></td></tr>`;
-    for (const r of rs) h += `<tr class="acct ${r.counted || k === "crypto" ? "" : "dim"}" data-id="${esc(r.account_id)}" tabindex="0" role="button" aria-label="Show transactions for ${esc(stripNum(r.account_name))}"><td class="name" title="${esc(r.account_name)}">${ico(r.institution)}${esc(stripNum(r.account_name))} <span class="note">${esc((r.account_name.match(/\((\d{4})\)$/) || [, ""])[1])}</span><div class="note show-sm">as of ${asOf(r)}</div></td>
+    // an exchange's row (read through its API, no transactions here) opens the Crypto card instead
+    for (const r of rs) h += `<tr class="acct ${r.counted || k === "crypto" ? "" : "dim"}" data-id="${esc(r.account_id)}"${r.exchange ? ' data-go="cryptocard"' : ""} tabindex="0" role="button" aria-label="${r.exchange ? "Show the Crypto card for" : "Show transactions for"} ${esc(stripNum(r.account_name))}"><td class="name" title="${esc(r.account_name)}">${ico(r.institution)}${esc(stripNum(r.account_name))} <span class="note">${esc((r.account_name.match(/\((\d{4})\)$/) || [, ""])[1])}</span><div class="note show-sm">as of ${asOf(r)}</div></td>
       <td class="hide-sm name">${esc(r.institution)}</td><td class="spark">${spark(win(r))}</td><td class="r" title="${esc(f2(r.balance))}"><span class="${r.balance < 0 ? "down" : ""}">${f0(r.balance)}</span><div class="chg">${chg(start(r), r.balance)}</div></td>
       <td class="r note hide-sm" title="Source: ${esc(r.source)}">${asOf(r)}</td></tr>`;
   }
@@ -2108,9 +2109,9 @@ function renderAccounts(a) {
   $("accts").innerHTML = h + "</tbody>";
   wireAccts("accts");
 }
-function wireAccts(id) {  // rows that open one account's transactions
+function wireAccts(id) {  // rows that open one account's transactions (an exchange's row: the card it names)
   for (const tr of $(id).querySelectorAll("tr.acct")) {
-    tr.onclick = () => showAccount(tr.dataset.id);
+    tr.onclick = () => tr.dataset.go ? goSec(tr.dataset.go) : showAccount(tr.dataset.id);
     tr.onkeydown = e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); tr.onclick(); } };
   }
 }

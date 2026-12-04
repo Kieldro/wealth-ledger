@@ -78,9 +78,47 @@ def test_cards_use_feed_and_manual_credit_limits(dbfile):
 
 
 def test_accounts_flag_stale_feeds(dbfile):
+    con = ctdb.connect(dbfile)
+    con.execute("INSERT INTO account_kind VALUES ('k1','checking',NULL)")
+    con.execute(ctdb.UPSERT_BALANCE, (TODAY, "simplefin", "k1", "Test k1 (1234)", "Bank", "5.00", None, "USD",
+                                      "2026-01-02T18:10:35"))
+    con.commit()
+    con.close()
     accts = {a["account_name"][:7]: a for a in server.api_accounts({})["accounts"]}
-    assert accts["Test x1"]["stale"] is True
+    assert accts["Test k1"]["stale"] is True
     assert accts["Test c2"]["stale"] is False and accts["Test c2"]["age_days"] == 0
+
+
+def test_accounts_show_each_crypto_exchange_from_its_api(dbfile):
+    """The crypto rows are one per exchange the crypto valuation read through its API (all its holdings, its USD cash
+    too), as of that run, with a trend from earlier runs; the exchanges' synced wallets (x1, stale) are left out."""
+    crypto = lambda: [a for a in server.api_accounts({})["accounts"] if a["kind"] == "crypto"]
+    assert crypto() == []  # no crypto valuation: no crypto rows at all, not the synced wallet
+    h = lambda w, coin, value, src="exchange-api", counted=True: {"wallet": w, "coin": coin, "value": value,
+                                                                    "qty_source": src, "counted": counted}
+    old = (date.today() - timedelta(days=5)).isoformat()
+    con = ctdb.connect(dbfile)
+    for day, fetched, holdings in (
+            (old, f"{old}T12:00:00+00:00", [h("W1", "BTC", 1000.0), h("Cold", "BTC", 9000.0, "onchain")]),
+            (TODAY, f"{TODAY}T12:00:00+00:00", [h("W1", "BTC", 1200.0), h("W1", "USD", 50.0, counted=False),
+                                                h("W2", "ETH", 300.0), h("Cold", "BTC", 9500.0, "onchain"),
+                                                h("W3", "LTC", 40.0, "sheet")])):
+        con.execute("INSERT INTO valuations VALUES (?,?,?,?,?,?)",
+                    (day, server.CRYPTO_LINE, 0.0, "crypto", json.dumps({"holdings": holdings}), fetched))
+    con.commit()
+    con.close()
+    rows = crypto()
+    assert [(r["account_name"], r["balance"], r["source"], r["counted"], r["stale"]) for r in rows] == [
+        ("W1", 1250.0, "exchange API", False, False), ("W2", 300.0, "exchange API", False, False)]
+    assert rows[0]["spark"] == [[old, 1000.0], [TODAY, 1250.0]] and rows[1]["spark"] == [[TODAY, 300.0]]
+    local = server.datetime.fromisoformat(f"{TODAY}T12:00:00+00:00").astimezone().strftime("%Y-%m-%d %H:%M")
+    assert rows[0]["as_of"] == local and rows[0]["exchange"] is True and rows[0]["account_id"] == "exchange:W1"
+    con = ctdb.connect(dbfile)
+    con.execute("DELETE FROM valuations WHERE snapshot_date = ?", (TODAY,))
+    con.commit()
+    con.close()
+    rows = crypto()  # the latest run is days old: the exchange's row is stale, like a lagging feed
+    assert [(r["account_name"], r["balance"], r["stale"], r["age_days"]) for r in rows] == [("W1", 1000.0, True, 5)]
 
 
 def test_period_changes_mtd_ytd():

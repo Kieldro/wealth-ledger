@@ -808,12 +808,41 @@ def test_accounts_list_debts_last(desk):
     heads = desk.locator("#accts tr.group td:first-child")
     groups = lambda: [re.sub(r"\s+(not counted|in Crypto total)$", "", t.strip()) for t in heads.all_text_contents()]
     expect(heads.last).to_have_text("Loans")
-    assert groups() == ["Checking", "Savings", "Taxable investment", "Retirement", "Credit cards", "Loans"]
+    assert groups() == ["Checking", "Savings", "Taxable investment", "Retirement", "Crypto exchange", "Credit cards", "Loans"]
     # a kind the page has no place for still goes with the assets, above the debts
     desk.evaluate("""() => renderAccounts({...data.accounts, accounts: [...data.accounts.accounts,
         {...data.accounts.accounts[0], account_id: "new", account_name: "New Kind Account", kind: "newkind"}]})""")
-    expect(heads).to_have_count(7)
-    assert groups() == ["Checking", "Savings", "Taxable investment", "Retirement", "newkind", "Credit cards", "Loans"]
+    expect(heads).to_have_count(8)
+    assert groups() == ["Checking", "Savings", "Taxable investment", "Retirement", "Crypto exchange", "newkind",
+                        "Credit cards", "Loans"]
+
+
+def test_accounts_show_each_crypto_exchange_from_its_api(desk):
+    """The crypto group is one row per exchange the crypto valuation reads through its API, valued as that run valued
+    it; the exchange's lagging SimpleFIN wallet is not listed, nor counted as a stale feed. The row opens the Crypto
+    card, not an empty transaction list."""
+    group = desk.locator("#accts tr.group", has_text="Crypto exchange")
+    expect(group).to_contain_text("in Crypto total")
+    expect(group).to_contain_text("$5,500")
+    rows = desk.locator('#accts tr.acct[data-go="cryptocard"]')
+    expect(rows).to_have_count(1)
+    expect(rows).to_contain_text("Kraken")
+    expect(rows).to_contain_text("$5,500")
+    expect(rows.locator("td").last).to_have_attribute("title", "Source: exchange API")
+    expect(desk.locator("#accts")).not_to_contain_text("Example Coin Wallet")
+    expect(desk.locator("#acctscard .kf")).to_have_text("8 accounts")  # the synced seven and the exchange, none stale
+    expect(desk.locator("#accts")).not_to_contain_text("stale")
+    rows.click()
+    expect(desk.locator("#cryptocard > .sechd")).to_be_in_viewport()
+    expect(desk.locator("#acctbar")).to_be_hidden()
+
+
+def test_accounts_without_crypto_valuation_have_no_crypto_group(sfo, open_page):
+    page = open_page(sfo)
+    expect(page.locator("#accts tr.group", has_text="Loans")).to_be_visible()
+    expect(page.locator("#accts")).not_to_contain_text("Crypto exchange")
+    expect(page.locator("#accts")).not_to_contain_text("Example Coin Wallet")
+    expect(page.locator("#accts")).not_to_contain_text("stale")
 
 
 def test_drafts_are_grouped_by_account(full, open_page):

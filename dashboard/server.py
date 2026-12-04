@@ -607,18 +607,62 @@ def freshness(r: dict, today: date | None = None) -> None:
 SPARK_DAYS = 90  # how far back each account's trend line goes
 
 
+def exchange_wallets(detail: str | None) -> dict[str, float]:
+    """{exchange: usd} from one valuations/crypto.py run: each wallet read through its exchange's API, all of its
+    holdings including the USD cash (which the Crypto total leaves to the exchange's own balance-sheet row)."""
+    try:
+        holdings = json.loads(detail or "{}").get("holdings") or []
+    except (ValueError, AttributeError):
+        return {}
+    out: dict[str, float] = {}
+    for h in holdings:
+        if h.get("qty_source") == "exchange-api":
+            out[h["wallet"]] = out.get(h["wallet"], 0.0) + (h.get("value") or 0)
+    return out
+
+
+def exchange_accounts() -> list[dict]:
+    """The Accounts card's crypto rows: one per exchange the latest crypto valuation read through its API, valued as
+    that run valued it, as of the run's time, with a trend from the earlier runs that read it the same way. They
+    stand in for the exchanges' SimpleFIN wallets (a feed that can lag days behind the API)."""
+    try:
+        latest = q("SELECT snapshot_date, detail, fetched_at FROM v_valuations_latest WHERE asset = ?", (CRYPTO_LINE,))
+        runs = q("SELECT snapshot_date, detail FROM valuations WHERE asset = ? AND snapshot_date >= date('now', ?) "
+                 "ORDER BY snapshot_date", (CRYPTO_LINE, f"-{SPARK_DAYS} day"))
+    except sqlite3.OperationalError:  # DB predates the valuations table
+        return []
+    if not latest:
+        return []
+    hist: dict[str, list] = {}
+    for run in runs:
+        for w, v in exchange_wallets(run["detail"]).items():
+            hist.setdefault(w, []).append([run["snapshot_date"], round(v, 2)])
+    run = latest[0]
+    try:  # the run's own clock time, in this machine's zone (fetched_at is stored in UTC)
+        as_of = datetime.fromisoformat(run["fetched_at"]).astimezone().strftime("%Y-%m-%d %H:%M")
+    except (TypeError, ValueError):
+        as_of = run["snapshot_date"]
+    return [{"account_id": "exchange:" + w, "account_name": w, "institution": w, "source": "exchange API",
+             "balance": round(v, 2), "as_of": as_of, "snapshot_date": run["snapshot_date"], "kind": "crypto",
+             "exchange": True, "spark": hist.get(w, [])}
+            for w, v in sorted(exchange_wallets(run["detail"]).items(), key=lambda kv: -kv[1])]
+
+
 def api_accounts(params) -> dict:
+    # the exchanges' synced crypto wallets are left out: each exchange is one row from its API (exchange_accounts)
     rows = q("""SELECT account_id, account_name, institution, source, ROUND(balance,2) balance, as_of, snapshot_date,
                        COALESCE(kind,'unclassified') kind
-                FROM v_accounts ORDER BY kind, ABS(balance) DESC""")
+                FROM v_accounts WHERE COALESCE(kind,'') <> 'crypto' ORDER BY kind, ABS(balance) DESC""")
     hist: dict[str, list] = {}  # account -> [date, balance] per day, oldest first (the row's trend line and change)
     for b in q("""SELECT account_id, snapshot_date, CAST(balance AS REAL) bal FROM balances
                   WHERE snapshot_date >= date('now', ?) ORDER BY snapshot_date""", (f"-{SPARK_DAYS} day",)):
         hist.setdefault(b["account_id"], []).append([b["snapshot_date"], round(b["bal"], 2)])
     for r in rows:
+        r["spark"] = hist.get(r["account_id"], [])
+    rows += exchange_accounts()
+    for r in rows:
         freshness(r)
         r["counted"] = r["kind"] in NW_KINDS
-        r["spark"] = hist.get(r["account_id"], [])
     return {"accounts": rows, "stale_days": STALE_DAYS, "spark_days": SPARK_DAYS}
 
 
