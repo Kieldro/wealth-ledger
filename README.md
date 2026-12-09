@@ -105,6 +105,7 @@ Each is off until you set it up, and none is needed by the others unless noted.
 | `insights/live_markets.py` | Live Bitcoin (Coinbase, CoinGecko), gold (Swissquote spot, via `valuations/metals.py`) and S&P 500 (Yahoo ^GSPC) for the markets line on the sign-in page and the dashboard only, each fetched at most once a minute; nothing else is priced live |
 | `insights/holding_prices.py` | Daily closes of every stock, ETF and fund held in a counted account into `security_prices` (Yahoo, keyless; money market is $1 and never fetched), so the trend values holdings at each day's close instead of the feed's late balances; 1 request per held symbol daily |
 | `dashboard/` | Private dashboard (stdlib HTTP server + one HTML page), see `dashboard/README.md` |
+| `hub/` | Public multi-user front (sign-up, sign-in, one dashboard per user behind it), see "A public multi-user site" below; `deploy/` and `bin/wealth-ledger-public-deploy` install it |
 | `bin/wealth-ledger-sync` | Daily cron job: SimpleFIN sync, then whichever add-ons are set up (Plaid, valuations, backup, ...), prices and the overdraft check; writes a status file, never notifies (the opt-in monthly email aside) |
 | `bin/wealth-ledger-backup` | Daily integrity-checked, gzipped copy of the database to another disk (`backup` in `personal.json`); run by the sync |
 | `bin/simplefin-institution-check` | Monthly check whether an institution you are waiting for is in SimpleFIN yet |
@@ -168,6 +169,28 @@ spreadsheet, Gmail or wallets, and the dashboard hides the sections that need th
 - `"dashboard": {"web_connect": true}`: while nothing is connected, the page shows how to link banks in SimpleFIN
   and takes the setup token; it claims it and runs the first 90-day sync. An existing connection can't be replaced
   from the page.
+
+## A public multi-user site (hub/)
+
+`hub/server.py` lets anyone sign up (username and password, no email) and run their own SimpleFIN-only ledger: each
+user brings their own SimpleFIN Bridge subscription and pastes a setup token on their dashboard. The hub serves the
+landing, sign-up, sign-in, account (delete) and privacy pages, and forwards each signed-in user's other requests to
+that user's own dashboard (`dashboard/server.py --behind-hub`, one process per user, on a unix socket in a 0700
+folder, every `WEALTH_LEDGER_*` path inside that user's folder). It syncs each linked ledger once a day, one at a
+time, spread over a window. New accounts are capped per day (`WLP_SIGNUPS_PER_DAY`, default 20); sign-in and sign-up
+are rate-limited per IP. All settings are `WLP_*` variables, listed at the top of `hub/server.py`.
+
+Install or update it on a Linux server with systemd (root-owned clone in `/opt/wealth-ledger-public`, system user
+`wlpublic`, state in `/var/lib/wealth-ledger-public`, hardened unit `deploy/wealth-ledger-public.service`, listening
+on 127.0.0.1:8768):
+
+```bash
+sudo bin/wealth-ledger-public-deploy       # again after each push to update; site settings in /etc/wealth-ledger-public/env
+journalctl -u wealth-ledger-public          # sign-ins, sign-ups, daily syncs, errors
+```
+
+Then point a TLS tunnel or reverse proxy for your public host name at `http://localhost:8768`, and list that host
+name in `WLP_PUBLIC_HOSTS`.
 
 ## License
 

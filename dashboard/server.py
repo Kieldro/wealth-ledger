@@ -4,6 +4,7 @@ bank sync, from the page's "Sync now"); serves on 127.0.0.1 + the Tailscale IP o
 
   server.py [--port 8766]
   server.py set-password [--generate]     # set/rotate the login password (signs out all sessions)
+  server.py --behind-hub SOCKET           # one user's dashboard behind the multi-user hub (hub/), see BEHIND_HUB
 
 Every path needs a login session (cookie) except /login, /logout (POST), /robots.txt and the app shell (the web
 app manifest, service worker, offline page, icons and /.well-known/assetlinks.json; see PWA_FILES).
@@ -34,7 +35,9 @@ import re
 import secrets
 import shlex
 import shutil
+import socketserver
 import sqlite3
+import stat
 import string
 import subprocess
 import sys
@@ -1124,8 +1127,8 @@ def start_connect(token: str) -> tuple[int, dict]:
         except simplefin_sync.SimpleFinError as e:
             log(f"connect: claim failed: {e}")
             return 400, {"error": f"SimpleFIN refused the token ({e}). Create a new setup token and try again."}
-        except Exception as e:
-            log(f"connect: claim failed: {e!r}")
+        except Exception as e:  # the type only: the text of some errors holds the claim URL, which is the token
+            log(f"connect: claim failed: {type(e).__name__}")
             return 502, {"error": "Could not reach SimpleFIN. Try again in a minute."}
         _conn.update(running=True, error=None)
         threading.Thread(target=_first_sync, daemon=True).start()
@@ -1136,6 +1139,14 @@ def start_connect(token: str) -> tuple[int, dict]:
 # ---------- auth ----------
 # Every path except /login, /logout and /robots.txt needs a valid session, including loopback requests
 # (cloudflared connects from 127.0.0.1). Credentials: AUTH_FILE (0600, scrypt hash + session-signing secret).
+#
+# The one exception is BEHIND_HUB, set only by the --behind-hub command-line flag (never by an environment variable
+# or a config file, so no ordinary run can turn it on): the dashboard of one user of the multi-user hub (hub/). It
+# then listens on a unix socket only, in a folder only this account can open (checked at start), never on TCP; the
+# hub signs the user in and forwards only that user's requests to that socket. Its own login and the demo are then
+# off here (the hub does sign-in and sign-out), as are the report-a-bug link and Tailscale. Sync now and the
+# SimpleFIN connect box work as in any instance, on this user's own WEALTH_LEDGER_* paths.
+BEHIND_HUB = False
 CONF_DIR = os.path.expanduser(os.environ.get("WEALTH_LEDGER_CONFIG_DIR") or "~/.config/wealth-ledger")
 AUTH_FILE = os.path.join(CONF_DIR, "dashboard_auth.json")
 SESSIONS_FILE = os.path.join(CONF_DIR, "dashboard_sessions.json")
@@ -1246,8 +1257,10 @@ def sync_command(env=os.environ) -> list[str]:
 SYNC_CMD = sync_command()
 SYNC_LOG = os.path.expanduser(os.environ.get("WEALTH_LEDGER_SYNC_LOG") or "~/.cache/wealth-ledger-sync.log")
 SYNC_LOCK = os.path.expanduser(os.environ.get("WEALTH_LEDGER_LOCK") or "~/.cache/wealth-ledger-sync.lock")
-SYNC_MIN_GAP_S = 15 * 60  # no sync from the page this soon after the last one (cron's or the button's)
-SYNC_MAX_PER_DAY = 8      # syncs the button may start in any 24 hours
+# no sync from the page this soon after the last one (cron's or the button's), and at most this many from the button
+# in any 24 hours; an instance that shares SimpleFIN's daily allowance more tightly sets lower ones (the hub does)
+SYNC_MIN_GAP_S = int(os.environ.get("WEALTH_LEDGER_SYNC_MIN_GAP_S") or 15 * 60)
+SYNC_MAX_PER_DAY = int(os.environ.get("WEALTH_LEDGER_SYNC_MAX_PER_DAY") or 8)
 SYNC_STATE_FILE = os.path.join(CONF_DIR, "dashboard_sync.json")  # when the button's syncs started; survives a restart
 _sync_lock = threading.Lock()
 # proc: the sync started here while it runs; last: how the latest one started here ended (None: none since the restart)
@@ -1743,7 +1756,7 @@ _BUG_ICON = ('<svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"
 
 
 def feedback_link(page: str) -> str:
-    href = feedback_href(page)
+    href = None if BEHIND_HUB else feedback_href(page)
     if not href:
         return ""
     # email_off: Cloudflare's Email Obfuscation would otherwise rewrite the link to /cdn-cgi/l/email-protection#…,
@@ -2293,7 +2306,19 @@ def page_html(which: str) -> bytes:
         page = page.replace("{{demo}}", "", 1).replace("{{demo_peers}}", "", 1).replace("{{demo_js}}", "", 1)
     return (page.replace("{{markets}}", markets_line(wait=0), 1).replace("{{markets_poll}}", markets_poll(), 1)
             .replace("{{credit}}", credit_line(), 1).replace("{{feedback}}", feedback_link(which), 1)
+            .replace("{{account}}", ACCOUNT_LINK % " hide-sm" if BEHIND_HUB else "", 1)
+            .replace("{{account_foot}}", ACCOUNT_LINK % "" if BEHIND_HUB else "", 1)
             .replace("/*{{feedback_js}}*/", FEEDBACK_JS, 1).encode())
+
+
+# behind the hub: its account page (password, sign out everywhere, delete), next to each "Log out"
+ACCOUNT_LINK = '<a class="fbk%s" href="/account" title="Password, sign out everywhere, delete account">Account</a>'
+# behind the hub these paths are the hub's own, or don't exist (the demo): an instance never answers them
+HUB_PATHS = ("/login", "/logout", "/demo")
+
+
+def hub_path(p: str) -> bool:
+    return BEHIND_HUB and (p in HUB_PATHS or p.startswith("/demo/"))
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -2365,9 +2390,13 @@ class Handler(BaseHTTPRequestHandler):
         return out[:5]
 
     def _authed(self) -> bool:
+        if BEHIND_HUB:  # the hub has signed this user in; only it can reach the socket
+            return True
         return any(AUTH.check(v) for v in self._cookie_values())
 
     def _renewal(self) -> list[tuple[str, str]]:
+        if BEHIND_HUB:
+            return []
         for v in self._cookie_values():
             if AUTH.check(v):
                 fresh = AUTH.renew(v)
@@ -2416,6 +2445,8 @@ class Handler(BaseHTTPRequestHandler):
         try:
             u = urlparse(self.path)
             p = u.path
+            if hub_path(p):
+                return self._json(404, {"error": "not found"})
             if p == "/robots.txt":
                 return self._send(200, ROBOTS, "text/plain; charset=utf-8")
             if p == "/login":
@@ -2500,6 +2531,8 @@ class Handler(BaseHTTPRequestHandler):
         p = "?"
         try:
             p = urlparse(self.path).path
+            if hub_path(p):
+                return self._json(404, {"error": "not found"})
             if self._cross_site():
                 log(f"auth: refused cross-site POST {p} ip={self._client_ip()}")
                 return self._json(403, {"error": "cross-site request refused"})
@@ -2541,6 +2574,38 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(500, {"error": "internal error"})
 
 
+class HubSocketServer(socketserver.ThreadingUnixStreamServer):
+    """The behind-the-hub listener: HTTP on a unix socket. Peers have no address there; each counts as "hub"."""
+    daemon_threads = True
+
+    def get_request(self):
+        conn, _ = self.socket.accept()
+        return conn, ("hub", 0)
+
+
+def serve_behind_hub(sock: str):
+    """Serve on the unix socket `sock` only. Its folder must belong to this account and be closed to everyone else
+    (0700), so no other account can connect; the socket itself is made 0600."""
+    folder = os.path.dirname(os.path.abspath(sock))
+    st = os.lstat(folder)
+    if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.geteuid() or st.st_mode & 0o077:
+        sys.exit(f"--behind-hub: {folder} must be a folder of this account with mode 0700")
+    if personal.has_sheet():
+        sys.exit("--behind-hub: this ledger's personal.json names a spreadsheet; hub ledgers are SimpleFIN-only")
+    try:
+        os.unlink(sock)  # left behind by an instance that was killed
+    except FileNotFoundError:
+        pass
+    old = os.umask(0o077)
+    try:
+        httpd = HubSocketServer(sock, Handler)
+    finally:
+        os.umask(old)
+    os.chmod(sock, 0o600)
+    print(f"listening on unix socket {sock} (behind the hub)", flush=True)
+    httpd.serve_forever()
+
+
 def tailscale_ip() -> str | None:
     try:
         out = subprocess.run(["tailscale", "ip", "-4"], capture_output=True, text=True, timeout=10).stdout.split()
@@ -2569,12 +2634,23 @@ def tailnet_binder(port: int):
 
 
 def main():
+    global BEHIND_HUB
     if sys.argv[1:2] == ["set-password"]:
         return cli_set_password(sys.argv[2:])
     ap = argparse.ArgumentParser()
     ap.add_argument("--port", type=int, default=int(os.environ.get("DASHBOARD_PORT", 8766)))
     ap.add_argument("--no-tailscale", action="store_true")
+    ap.add_argument("--behind-hub", metavar="SOCKET", help="one user's dashboard for the multi-user hub: no login of its "
+                    "own, listens on this unix socket only (see hub/)")
     a = ap.parse_args()
+    if a.behind_hub:
+        BEHIND_HUB = True
+        if not os.path.exists(DB):
+            import ctdb
+            os.makedirs(os.path.dirname(DB), exist_ok=True)
+            ctdb.connect(DB).close()
+        threading.Thread(target=networth, daemon=True).start()
+        return serve_behind_hub(a.behind_hub)
     if not a.no_tailscale:
         threading.Thread(target=tailnet_binder, args=(a.port,), daemon=True).start()
     if AUTH.creds():

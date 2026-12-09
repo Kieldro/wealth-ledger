@@ -106,12 +106,15 @@ def claim(token: str, access_file: Path) -> None:
         raise SimpleFinError("setup token is not valid base64") from None
     if not claim_url.startswith("https://"):
         raise SimpleFinError("decoded claim URL is not https; refusing")
-    r = _request("POST", claim_url)
+    # no redirects: a token that was retired upstream redirects to a web page, which is not an Access URL
+    r = _request("POST", claim_url, allow_redirects=False)
     if r.status_code == 403:
         raise SimpleFinError("claim rejected (403): token invalid or already used. Generate a new one.")
-    r.raise_for_status()
+    if r.status_code != 200:
+        raise SimpleFinError(f"claim failed (HTTP {r.status_code})")
     access_url = r.text.strip()
-    if "@" not in access_url:
+    p = urlsplit(access_url)
+    if p.scheme != "https" or not p.hostname or not p.username or not p.password or any(c.isspace() for c in access_url):
         raise SimpleFinError("unexpected claim response")
     access_file.parent.mkdir(parents=True, exist_ok=True)
     fd = os.open(access_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)

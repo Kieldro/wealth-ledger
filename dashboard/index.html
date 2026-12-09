@@ -580,6 +580,7 @@ if ("serviceWorker" in navigator) addEventListener("load", function () { navigat
       <label class="unitpick" id="unitpick" hidden><span class="hide-sm">Values in </span><select id="unitsel" aria-label="Show every value in"></select><span class="note num hide-sm" id="unitprice"></span></label>
       <div class="status" id="status"><span class="pill"><span class="spin" aria-hidden="true"></span>Loading…</span></div>
       {{feedback}}
+      {{account}}
       <form method="post" action="/logout" class="logout hide-sm"><button type="submit" title="Sign out of this device">Log out</button></form>
     </div>
   </header>
@@ -798,6 +799,7 @@ if ("serviceWorker" in navigator) addEventListener("load", function () { navigat
 
   <div class="pagefoot show-sm">
     <form method="post" action="/logout" class="logout show-sm"><button type="submit" title="Sign out of this device">Log out</button></form>
+    {{account_foot}}
     <button type="button" class="reorderbtn" id="reorderbtn2"><svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 20V5M4 9l4-4 4 4M16 4v15M12 15l4 4 4-4"/></svg>Reorder cards</button>
   </div>
   <button type="button" id="totop" class="show-sm" hidden aria-label="Back to top">↑ Top</button>

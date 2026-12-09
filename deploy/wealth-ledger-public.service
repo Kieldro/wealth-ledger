@@ -1,0 +1,50 @@
+# The public multi-user hub (hub/server.py) as a system service; bin/wealth-ledger-public-deploy installs it.
+# Site settings (WLP_OPERATOR, WLP_CREDIT, WLP_PUBLIC_HOSTS, WLP_SIGNUPS_PER_DAY, ...) go in /etc/wealth-ledger-public/env.
+[Unit]
+Description=wealth-ledger public multi-user hub (127.0.0.1:8768)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=wlpublic
+Group=wlpublic
+WorkingDirectory=/var/lib/wealth-ledger-public
+Environment=WLP_STATE_DIR=/var/lib/wealth-ledger-public PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
+EnvironmentFile=-/etc/wealth-ledger-public/env
+ExecStart=/opt/wealth-ledger-public/.venv/bin/python /opt/wealth-ledger-public/hub/server.py
+Restart=on-failure
+RestartSec=5
+StateDirectory=wealth-ledger-public
+StateDirectoryMode=0700
+RuntimeDirectory=wealth-ledger-public
+RuntimeDirectoryMode=0700
+UMask=0077
+MemoryMax=3G
+TasksMax=512
+# hardening: no home folders, a read-only system except its own state, no privileges
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/wealth-ledger-public
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectProc=invisible
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+CapabilityBoundingSet=
+AmbientCapabilities=
+
+[Install]
+WantedBy=multi-user.target
